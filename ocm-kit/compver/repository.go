@@ -84,7 +84,7 @@ func OpenRepository(url string, opts ...RepositoryOption) (*OCIRepository, error
 	)
 	if err != nil {
 		_ = os.RemoveAll(tempDir)
-		return nil, fmt.Errorf("failed to create resolver: %w", err)
+		return nil, fmt.Errorf("%w: failed to create resolver: %w", ErrInvalidReference, err)
 	}
 	repo, err := oci.NewRepository(oci.WithResolver(resolver), oci.WithTempDir(tempDir))
 	if err != nil {
@@ -257,11 +257,11 @@ func (o *OCIRepository) GetComponentVersion(ctx context.Context, name, version s
 func (o *OCIRepository) ResourceBytes(ctx context.Context, name, version, resourceName string) ([]byte, error) {
 	readBlob, _, err := o.repo.GetLocalResource(ctx, name, version, map[string]string{"name": resourceName})
 	if err != nil {
-		return nil, fmt.Errorf("failed to get local resource %q: %w", resourceName, err)
+		return nil, fmt.Errorf("%w %q: %w", ErrResourceLookup, resourceName, err)
 	}
 	var buf bytes.Buffer
 	if err := blob.Copy(&buf, readBlob); err != nil {
-		return nil, fmt.Errorf("failed to read resource %q: %w", resourceName, err)
+		return nil, fmt.Errorf("%w %q: %w", ErrResourceRead, resourceName, err)
 	}
 	return buf.Bytes(), nil
 }

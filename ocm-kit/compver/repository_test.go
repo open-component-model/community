@@ -4,11 +4,17 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync/atomic"
 	"testing"
 
+	testregistry "github.com/open-component-model/community/ocm-kit/test/registry"
 	"github.com/opencontainers/go-digest"
+	"github.com/oras-project/oras-go/v3/registry/remote/auth"
+	"github.com/oras-project/oras-go/v3/registry/remote/errcode"
 	"github.com/stretchr/testify/require"
 
 	"ocm.software/open-component-model/bindings/go/blob/filesystem"
@@ -18,6 +24,7 @@ import (
 	v2 "ocm.software/open-component-model/bindings/go/descriptor/v2"
 	"ocm.software/open-component-model/bindings/go/oci"
 	ocictf "ocm.software/open-component-model/bindings/go/oci/ctf"
+	urlresolver "ocm.software/open-component-model/bindings/go/oci/resolver/url"
 )
 
 // testResourceName names the template resource writeTestCTF adds to every
@@ -31,8 +38,6 @@ const testResourceName = "values"
 func writeTestCTF(t *testing.T, templates map[ComponentVersion][]byte) string {
 	t.Helper()
 	r := require.New(t)
-	ctx := t.Context()
-
 	dir := t.TempDir()
 	fs, err := filesystem.NewFS(dir, os.O_RDWR)
 	r.NoError(err)
@@ -40,12 +45,20 @@ func writeTestCTF(t *testing.T, templates map[ComponentVersion][]byte) string {
 	repo, err := oci.NewRepository(ocictf.WithCTF(store), oci.WithTempDir(t.TempDir()))
 	r.NoError(err)
 
+	writeTestComponents(t, repo, templates)
+	return dir
+}
+
+func writeTestComponents(t *testing.T, repo *oci.Repository, templates map[ComponentVersion][]byte) {
+	t.Helper()
+	r := require.New(t)
+	ctx := t.Context()
 	for cv, content := range templates {
 		res := &descriptor.Resource{
-			Relation:    descriptor.LocalRelation,
-			ElementMeta: descriptor.ElementMeta{ObjectMeta: descriptor.ObjectMeta{Name: testResourceName, Version: "9.9.9"}},
-			Type:        "yaml",
-			Access:      &v2.LocalBlob{LocalReference: digest.FromBytes(content).String(), MediaType: "application/x-yaml"},
+			Relation: descriptor.LocalRelation,
+			Name:     testResourceName, Version: "9.9.9",
+			Type:   "yaml",
+			Access: &v2.LocalBlob{LocalReference: digest.FromBytes(content).String(), MediaType: "application/x-yaml"},
 		}
 		newRes, err := repo.AddLocalResource(ctx, cv.Name, cv.Version, res, inmemory.New(bytes.NewReader(content)))
 		r.NoError(err)
@@ -58,7 +71,6 @@ func writeTestCTF(t *testing.T, templates map[ComponentVersion][]byte) string {
 			},
 		}))
 	}
-	return dir
 }
 
 // tarGzDir writes dir as a .tgz archive and returns its path. AddFS writes
@@ -85,6 +97,7 @@ func tarGzDir(t *testing.T, dir string) string {
 // from the component version to confirm the identity-map lookup used by
 // ResourceBytes ({"name": resourceName}) does not depend on the version.
 func TestOCIRepository_ResourceBytes(t *testing.T) {
+	var _ Repository = (*OCIRepository)(nil)
 	r := require.New(t)
 	ctx := t.Context()
 
@@ -94,7 +107,6 @@ func TestOCIRepository_ResourceBytes(t *testing.T) {
 	r.NoError(err)
 	inner, err := oci.NewRepository(ocictf.WithCTF(ocictf.NewFromCTF(archive)), oci.WithTempDir(t.TempDir()))
 	r.NoError(err)
-
 	repo := &OCIRepository{repo: inner}
 
 	got, err := repo.GetComponentVersion(ctx, "acme.org/app", "1.0.0")
@@ -186,22 +198,145 @@ func TestOpenRepository_CreatesAndRemovesTempDir(t *testing.T) {
 	require.NoDirExists(t, repo.tempDir)
 }
 
-func TestFakeRepository_Implements(t *testing.T) {
-	var _ Repository = (*FakeRepository)(nil)
+const testOCIPath = "/v2/components/component-descriptors/acme.org/app/"
 
-	f := &FakeRepository{
-		Descriptor: &descriptor.Descriptor{
-			Component: descriptor.Component{
-				ComponentMeta: descriptor.ComponentMeta{ObjectMeta: descriptor.ObjectMeta{Name: "c", Version: "1.0.0"}},
-			},
-		},
-		Blobs: map[string][]byte{"greeting": []byte("hi")},
-	}
-	desc, err := f.GetComponentVersion(t.Context(), "c", "1.0.0")
+// writeTestRegistry pushes the component fixture through the OCI client.
+func writeTestRegistry(t *testing.T, server *testregistry.Server, namespace string, content []byte) {
+	t.Helper()
+	base, plainHTTP := splitScheme(server.URL)
+	resolver, err := urlresolver.New(
+		urlresolver.WithBaseURL(base+"/"+namespace),
+		urlresolver.WithPlainHTTP(plainHTTP),
+		urlresolver.WithBaseClient(server.AuthClient()),
+	)
 	require.NoError(t, err)
-	require.Equal(t, "c", desc.Component.Name)
+	repo, err := oci.NewRepository(oci.WithResolver(resolver), oci.WithTempDir(t.TempDir()))
+	require.NoError(t, err)
+	writeTestComponents(t, repo, map[ComponentVersion][]byte{
+		{Name: "acme.org/app", Version: "1.0.0"}: content,
+	})
+}
 
-	data, err := f.ResourceBytes(t.Context(), "c", "1.0.0", "greeting")
+func TestOpenRepository_PlainHTTP(t *testing.T) {
+	server := testregistry.New(t).Start()
+	content := []byte("replicas: 2")
+	writeTestRegistry(t, server, "components", content)
+
+	repo, err := OpenRepository(server.URL + "/components")
+
 	require.NoError(t, err)
-	require.Equal(t, []byte("hi"), data)
+	t.Cleanup(func() { require.NoError(t, repo.Close()) })
+	requireRegistryContents(t, repo, content)
+}
+
+func TestOpenRepository_HTTPS(t *testing.T) {
+	server := testregistry.New(t).WithTLS().Start()
+	content := []byte("replicas: 2")
+	writeTestRegistry(t, server, "components", content)
+
+	repo, err := OpenRepository(server.URL+"/components", WithAuthClient(server.AuthClient()))
+
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, repo.Close()) })
+	requireRegistryContents(t, repo, content)
+}
+
+func requireRegistryContents(t *testing.T, repo *OCIRepository, content []byte) {
+	t.Helper()
+	desc, err := repo.GetComponentVersion(t.Context(), "acme.org/app", "1.0.0")
+	require.NoError(t, err)
+	require.Equal(t, "acme.org/app", desc.Component.Name)
+	require.Equal(t, "1.0.0", desc.Component.Version)
+	data, err := repo.ResourceBytes(t.Context(), "acme.org/app", "1.0.0", testResourceName)
+	require.NoError(t, err)
+	require.Equal(t, content, data)
+}
+
+func TestOpen_OCIReference(t *testing.T) {
+	t.Setenv("OCM_CONFIG", t.TempDir()+"/absent.yaml")
+	t.Setenv("DOCKER_CONFIG", t.TempDir())
+	content := []byte("replicas: 3")
+	server := testregistry.New(t).Start()
+	writeTestRegistry(t, server, "components", content)
+	ref := server.URL + "/components//acme.org/app:1.0.0"
+	component, err := Open(t.Context(), ref)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, component.Close()) })
+	require.Equal(t, ref, component.Ref)
+	require.Equal(t, strings.TrimPrefix(server.URL, "http://")+"/components", component.BaseURL)
+	require.Equal(t, "acme.org/app", component.Descriptor.Component.Name)
+	require.Equal(t, "1.0.0", component.Descriptor.Component.Version)
+	data, err := component.Repository.ResourceBytes(t.Context(), "acme.org/app", "1.0.0", testResourceName)
+	require.NoError(t, err)
+	require.Equal(t, content, data)
+}
+
+func TestOpenRepository_Authentication(t *testing.T) {
+	server := testregistry.New(t).WithAuthentication("reader", "secret").Start()
+	content := []byte("replicas: 1")
+	writeTestRegistry(t, server, "components", content)
+
+	t.Run("anonymous requests are rejected", func(t *testing.T) {
+		repo, err := OpenRepository(server.URL + "/components")
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, repo.Close()) })
+
+		_, err = repo.GetComponentVersion(t.Context(), "acme.org/app", "1.0.0")
+
+		require.ErrorIs(t, err, auth.ErrBasicCredentialNotFound)
+	})
+
+	t.Run("valid credentials allow descriptor and resource reads", func(t *testing.T) {
+		repo, err := OpenRepository(server.URL+"/components", WithAuthClient(server.AuthClient()))
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, repo.Close()) })
+
+		requireRegistryContents(t, repo, content)
+	})
+}
+
+func TestOCIRepository_RegistryErrors(t *testing.T) {
+	content := []byte("replicas: 1")
+	var denyBlob atomic.Bool
+	server := testregistry.New(t).
+		WithMiddleware(func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				if denyBlob.Load() && req.URL.Path == testOCIPath+"blobs/"+digest.FromBytes(content).String() {
+					w.WriteHeader(http.StatusForbidden)
+					return
+				}
+				next.ServeHTTP(w, req)
+			})
+		}).Start()
+	writeTestRegistry(t, server, "components", content)
+	repo, err := OpenRepository(server.URL + "/components")
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, repo.Close()) })
+
+	t.Run("missing resource", func(t *testing.T) {
+		data, err := repo.ResourceBytes(t.Context(), "acme.org/app", "1.0.0", "missing")
+		require.Nil(t, data)
+		require.ErrorIs(t, err, ErrResourceLookup)
+	})
+	t.Run("blob download denied", func(t *testing.T) {
+		denyBlob.Store(true)
+		t.Cleanup(func() { denyBlob.Store(false) })
+		data, err := repo.ResourceBytes(t.Context(), "acme.org/app", "1.0.0", testResourceName)
+		require.Nil(t, data)
+		require.ErrorIs(t, err, ErrResourceRead)
+		var response *errcode.ErrorResponse
+		require.ErrorAs(t, err, &response)
+		require.Equal(t, http.StatusForbidden, response.StatusCode)
+	})
+}
+
+func TestOpenRepository_InvalidURLCleansUp(t *testing.T) {
+	tempDir := t.TempDir()
+	t.Setenv("TMPDIR", tempDir)
+	repo, err := OpenRepository("https://")
+	require.ErrorIs(t, err, ErrInvalidReference)
+	require.Nil(t, repo)
+	entries, err := os.ReadDir(tempDir)
+	require.NoError(t, err)
+	require.Empty(t, entries)
 }
