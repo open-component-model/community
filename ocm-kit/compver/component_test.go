@@ -33,14 +33,17 @@ func TestOpen(t *testing.T) {
 }
 
 func TestOpenReferenceErrors(t *testing.T) {
-	for _, tc := range []struct{ ref, message string }{
-		{"https://registry.example.org/components//example.org/app", "must include a version"},
-		{"https://registry.example.org/components//example.org/app:1.0.0@sha256:" + strings.Repeat("a", 64), "digest-pinned"},
-		{"https://registry.example.org/components//invalid:1.0.0", "invalid component name"},
+	for _, tc := range []struct {
+		name, ref string
+		wantErr   error
+	}{
+		{"missing version", "https://registry.example.org/components//example.org/app", ErrVersionRequired},
+		{"digest-pinned reference", "https://registry.example.org/components//example.org/app:1.0.0@sha256:" + strings.Repeat("a", 64), ErrDigestPinnedReference},
+		{"invalid component name", "https://registry.example.org/components//invalid:1.0.0", ErrInvalidReference},
 	} {
-		t.Run(tc.message, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			_, err := Open(t.Context(), tc.ref)
-			require.ErrorContains(t, err, tc.message)
+			require.ErrorIs(t, err, tc.wantErr)
 		})
 	}
 }

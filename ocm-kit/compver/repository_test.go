@@ -13,6 +13,8 @@ import (
 
 	testregistry "github.com/open-component-model/community/ocm-kit/test/registry"
 	"github.com/opencontainers/go-digest"
+	"github.com/oras-project/oras-go/v3/registry/remote/auth"
+	"github.com/oras-project/oras-go/v3/registry/remote/errcode"
 	"github.com/stretchr/testify/require"
 
 	"ocm.software/open-component-model/bindings/go/blob/filesystem"
@@ -281,7 +283,7 @@ func TestOpenRepository_Authentication(t *testing.T) {
 
 		_, err = repo.GetComponentVersion(t.Context(), "acme.org/app", "1.0.0")
 
-		require.ErrorContains(t, err, "basic credential not found")
+		require.ErrorIs(t, err, auth.ErrBasicCredentialNotFound)
 	})
 
 	t.Run("valid credentials allow descriptor and resource reads", func(t *testing.T) {
@@ -314,15 +316,17 @@ func TestOCIRepository_RegistryErrors(t *testing.T) {
 	t.Run("missing resource", func(t *testing.T) {
 		data, err := repo.ResourceBytes(t.Context(), "acme.org/app", "1.0.0", "missing")
 		require.Nil(t, data)
-		require.ErrorContains(t, err, `failed to get local resource "missing"`)
+		require.ErrorIs(t, err, ErrResourceLookup)
 	})
 	t.Run("blob download denied", func(t *testing.T) {
 		denyBlob.Store(true)
 		t.Cleanup(func() { denyBlob.Store(false) })
 		data, err := repo.ResourceBytes(t.Context(), "acme.org/app", "1.0.0", testResourceName)
 		require.Nil(t, data)
-		require.ErrorContains(t, err, `failed to read resource "values"`)
-		require.ErrorContains(t, err, "403")
+		require.ErrorIs(t, err, ErrResourceRead)
+		var response *errcode.ErrorResponse
+		require.ErrorAs(t, err, &response)
+		require.Equal(t, http.StatusForbidden, response.StatusCode)
 	})
 }
 
@@ -330,7 +334,7 @@ func TestOpenRepository_InvalidURLCleansUp(t *testing.T) {
 	tempDir := t.TempDir()
 	t.Setenv("TMPDIR", tempDir)
 	repo, err := OpenRepository("https://")
-	require.ErrorContains(t, err, "failed to create resolver")
+	require.ErrorIs(t, err, ErrInvalidReference)
 	require.Nil(t, repo)
 	entries, err := os.ReadDir(tempDir)
 	require.NoError(t, err)
