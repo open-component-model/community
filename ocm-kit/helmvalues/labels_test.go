@@ -10,9 +10,7 @@ import (
 
 func resWithLabel(name string, labels ...descriptor.Label) descriptor.Resource {
 	return descriptor.Resource{
-		ElementMeta: descriptor.ElementMeta{
-			ObjectMeta: descriptor.ObjectMeta{Name: name, Labels: labels},
-		},
+		Name: name, Labels: labels,
 	}
 }
 

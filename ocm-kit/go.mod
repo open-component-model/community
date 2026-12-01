@@ -4,6 +4,7 @@ go 1.27.3
 
 require (
 	github.com/Masterminds/sprig/v3 v3.3.0
+	github.com/google/go-containerregistry v0.22.1
 	github.com/opencontainers/go-digest v1.0.0
 	github.com/oras-project/oras-go/v3 v3.0.0
 	github.com/spf13/cobra v1.10.2

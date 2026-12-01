@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"syscall"
@@ -20,6 +21,13 @@ import (
 var version = "dev"
 
 func main() {
+	if err := newRootCmd().Execute(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+func newRootCmd() *cobra.Command {
 	var opts options
 
 	rootCmd := &cobra.Command{
@@ -42,7 +50,7 @@ Component-local images from a CTF render with the placeholder host REGISTRY, bec
 				return err
 			}
 			defer func() { _ = opened.Close() }()
-			return opts.render(ctx, opened.Repository, opened.Descriptor, opened.BaseURL)
+			return opts.render(ctx, cmd.OutOrStdout(), opened.Repository, opened.Descriptor, opened.BaseURL)
 		},
 	}
 
@@ -50,10 +58,7 @@ Component-local images from a CTF render with the placeholder host REGISTRY, bec
 	rootCmd.Flags().StringVarP(&opts.localHelmValuesTemplate, "local-helm-values-template", "f", "", "Path to a local Helm values template file (overrides component template)")
 	rootCmd.Flags().StringVarP(&opts.pullSecretsFilePath, "pull-secrets-file", "p", "", "Path to a pull secrets JSON file mapping registries to Kubernetes secret names")
 
-	if err := rootCmd.Execute(); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
-	}
+	return rootCmd
 }
 
 type options struct {
@@ -64,7 +69,7 @@ type options struct {
 
 // render renders the selected Helm values template of desc, resolving
 // component-local image references against baseURL.
-func (o *options) render(ctx context.Context, repo compver.Repository, desc *descriptor.Descriptor, baseURL string) error {
+func (o *options) render(ctx context.Context, out io.Writer, repo compver.Repository, desc *descriptor.Descriptor, baseURL string) error {
 	var (
 		template *helmvalues.HelmValuesTemplate
 		err      error
@@ -111,6 +116,6 @@ func (o *options) render(ctx context.Context, repo compver.Repository, desc *des
 		return fmt.Errorf("failed to render helm values template: %w", err)
 	}
 
-	fmt.Println(output)
-	return nil
+	_, err = fmt.Fprintln(out, output)
+	return err
 }
