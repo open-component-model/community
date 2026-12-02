@@ -3,15 +3,15 @@ package contract
 import (
 	"context"
 	"encoding/json"
-	"io/fs"
+	"errors"
 	"os"
+	"strings"
 	"testing"
 
+	"github.com/go-playground/validator/v10"
 	"github.com/stretchr/testify/require"
 	descriptor "ocm.software/open-component-model/bindings/go/descriptor/runtime"
 	"sigs.k8s.io/yaml"
-
-	"github.com/open-component-model/community/ocm-kit/compver"
 )
 
 func TestParse(t *testing.T) {
@@ -36,36 +36,34 @@ func TestParse(t *testing.T) {
 
 	base := string(marshalYAML(t, validContract()))
 	for _, tc := range []struct {
-		name     string
-		input    string
-		contains string
+		name    string
+		input   string
+		wantErr error
 	}{
 		{
-			name:     "duplicate field",
-			input:    base + "kind: Wrong\n",
-			contains: "already set",
+			name:    "duplicate field",
+			input:   base + "kind: Wrong\n",
+			wantErr: ErrInvalidYAML,
 		},
 		{
-			name:     "multiple documents",
-			input:    base + "---\n" + base,
-			contains: "single document",
+			name:    "multiple documents",
+			input:   base + "---\n" + base,
+			wantErr: ErrInvalidYAML,
 		},
 		{
-			name:     "unknown field",
-			input:    base + "unknown: true\n",
-			contains: "unknown field",
-		},
-		{
-			name:     "missing kind",
-			input:    string(marshalYAML(t, map[string]any{"apiVersion": APIVersion})),
-			contains: "kind",
+			name:    "unknown field",
+			input:   base + "unknown: true\n",
+			wantErr: ErrInvalidYAML,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := Parse([]byte(tc.input))
-			require.ErrorContains(t, err, tc.contains)
+			require.ErrorIs(t, err, tc.wantErr)
 		})
 	}
+	_, err = Parse(marshalYAML(t, map[string]any{"apiVersion": APIVersion}))
+	requireValidationFields(t, err, map[string]string{"kind": "eq"})
+
 	for _, apiVersion := range []string{"", "v2"} {
 		_, err := Parse(marshalYAML(t, map[string]any{"apiVersion": apiVersion, "kind": Kind}))
 		require.ErrorIs(t, err, ErrUnsupportedAPIVersion)
@@ -88,7 +86,8 @@ func TestCustomValidation(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		requires Requires
-		contains string
+		field    string
+		rule     string
 	}{
 		{
 			name: "invalid Kubernetes version constraint",
@@ -97,7 +96,8 @@ func TestCustomValidation(t *testing.T) {
 					Version: "latest",
 				},
 			},
-			contains: "requires.kubernetes.version",
+			field: "requires.kubernetes.version",
+			rule:  "semver_constraint",
 		},
 		{
 			name: "nonpositive CPU quantity",
@@ -106,7 +106,8 @@ func TestCustomValidation(t *testing.T) {
 					CPU: "0",
 				},
 			},
-			contains: "requires.cluster.cpu",
+			field: "requires.cluster.cpu",
+			rule:  "positive_quantity",
 		},
 		{
 			name: "invalid memory quantity",
@@ -115,7 +116,8 @@ func TestCustomValidation(t *testing.T) {
 					Memory: "many",
 				},
 			},
-			contains: "requires.cluster.memory",
+			field: "requires.cluster.memory",
+			rule:  "positive_quantity",
 		},
 		{
 			name: "invalid device resource name",
@@ -129,7 +131,8 @@ func TestCustomValidation(t *testing.T) {
 					},
 				},
 			},
-			contains: "requires.cluster.devices[0].resource",
+			field: "requires.cluster.devices[0].resource",
+			rule:  "qualified_name",
 		},
 		{
 			name: "invalid cluster label key",
@@ -138,7 +141,8 @@ func TestCustomValidation(t *testing.T) {
 					Labels: map[string]string{"bad key": "worker"},
 				},
 			},
-			contains: "requires.cluster.labels[bad key]",
+			field: "requires.cluster.labels[bad key]",
+			rule:  "qualified_name",
 		},
 		{
 			name: "invalid node label value",
@@ -149,13 +153,14 @@ func TestCustomValidation(t *testing.T) {
 					},
 				},
 			},
-			contains: "requires.nodes[0].labels[role]",
+			field: "requires.nodes[0].labels[role]",
+			rule:  "label_value",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := validContract()
 			c.Requires = tc.requires
-			require.ErrorContains(t, c.Validate(), tc.contains)
+			requireValidationFields(t, c.Validate(), map[string]string{tc.field: tc.rule})
 		})
 	}
 }
@@ -195,7 +200,7 @@ func TestClusterSchema(t *testing.T) {
 	}
 }
 
-func TestDiscoveryAndFetch(t *testing.T) {
+func TestDiscovery(t *testing.T) {
 	desc := &descriptor.Descriptor{
 		Component: descriptor.Component{
 			ComponentMeta: descriptor.ComponentMeta{
@@ -210,26 +215,12 @@ func TestDiscoveryAndFetch(t *testing.T) {
 			},
 		},
 	}
-	repo := &compver.FakeRepository{
-		Descriptor: desc,
-		Blobs:      map[string][]byte{"contract": fixture(t, "application")},
-	}
 	res, err := FindContract(desc)
 	require.NoError(t, err)
 	require.Equal(t, "contract", res.Name)
-	c, err := GetContract(t.Context(), repo, desc)
-	require.NoError(t, err)
-	require.Len(t, c.Requires.APIs, 3)
-	delete(repo.Blobs, "contract")
-	_, err = FetchContract(t.Context(), repo, desc, res)
-	require.ErrorIs(t, err, fs.ErrNotExist)
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	_, err = FetchContract(ctx, repo, desc, res)
-	require.ErrorIs(t, err, context.Canceled)
 	desc.Component.Resources = append(desc.Component.Resources, resourceWithContractLabel("second", "v1"))
 	_, err = FindContract(desc)
-	require.ErrorContains(t, err, "multiple")
+	require.ErrorIs(t, err, ErrMultipleContracts)
 	desc.Component.Resources = desc.Component.Resources[:1]
 	_, err = FindContract(desc)
 	require.ErrorIs(t, err, ErrUnsupportedAPIVersion)
@@ -246,9 +237,67 @@ func TestDiscoveryAndFetch(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestFetchContract(t *testing.T) {
+	res := resourceWithContractLabel("contract", "v1")
+	res.Version = "9.9.9"
+	desc := &descriptor.Descriptor{Component: descriptor.Component{
+		ComponentMeta: descriptor.ComponentMeta{ObjectMeta: descriptor.ObjectMeta{Name: "example.org/app", Version: "2.0.0"}},
+		Resources:     []descriptor.Resource{res},
+	}}
+	content := fixture(t, "application")
+	repo := resourceRepository(func(_ context.Context, name, version, resourceName string) ([]byte, error) {
+		require.Equal(t, "example.org/app", name)
+		require.Equal(t, "2.0.0", version, "lookup must use the component version, not the resource version")
+		require.Equal(t, "contract", resourceName)
+		return content, nil
+	})
+	c, err := GetContract(t.Context(), repo, desc)
+	require.NoError(t, err)
+	require.Len(t, c.Requires.APIs, 3)
+	require.Len(t, c.Requires.Features, 2)
+	require.Equal(t, "example.org/application", c.Provides.Features[0].Capability)
+
+	t.Run("resource errors retain their cause", func(t *testing.T) {
+		readErr := errors.New("resource unavailable")
+		repo := resourceRepository(func(context.Context, string, string, string) ([]byte, error) {
+			return nil, readErr
+		})
+		_, err := FetchContract(t.Context(), repo, desc, &res)
+		require.ErrorIs(t, err, readErr)
+	})
+	t.Run("fetched content must be a supported contract", func(t *testing.T) {
+		repo := resourceRepository(func(context.Context, string, string, string) ([]byte, error) {
+			return []byte("apiVersion: v2\nkind: ComponentContract\n"), nil
+		})
+		_, err := FetchContract(t.Context(), repo, desc, &res)
+		require.ErrorIs(t, err, ErrUnsupportedAPIVersion)
+	})
+	t.Run("ambiguous resource names are rejected before fetching", func(t *testing.T) {
+		ambiguous := *desc
+		ambiguous.Component.Resources = []descriptor.Resource{res, res}
+		repo := resourceRepository(func(context.Context, string, string, string) ([]byte, error) {
+			t.Fatal("ambiguous resources must not be fetched")
+			return nil, nil
+		})
+		_, err := FetchContract(t.Context(), repo, &ambiguous, &res)
+		require.ErrorIs(t, err, ErrInvalidResource)
+	})
+}
+
+// Only resource reads are needed when the caller already has a descriptor.
+type resourceRepository func(context.Context, string, string, string) ([]byte, error)
+
+func (r resourceRepository) ResourceBytes(ctx context.Context, name, version, resourceName string) ([]byte, error) {
+	return r(ctx, name, version, resourceName)
+}
+
+func (resourceRepository) GetComponentVersion(context.Context, string, string) (*descriptor.Descriptor, error) {
+	return nil, errors.New("unexpected component descriptor lookup")
+}
+
 func TestValidationNil(t *testing.T) {
 	var c *ComponentContract
-	require.ErrorContains(t, c.Validate(), "must not be nil")
+	require.ErrorIs(t, c.Validate(), ErrNilContract)
 }
 
 func TestValidationReportsNestedFields(t *testing.T) {
@@ -268,8 +317,10 @@ func TestValidationReportsNestedFields(t *testing.T) {
 		},
 	}
 	err := c.Validate()
-	require.ErrorContains(t, err, "requires.nodes[1].cpu")
-	require.ErrorContains(t, err, "provides.features[1].capability")
+	requireValidationFields(t, err, map[string]string{
+		"requires.nodes[1].cpu":           "positive_quantity",
+		"provides.features[1].capability": "notblank",
+	})
 }
 
 func TestValidationOptionalFields(t *testing.T) {
@@ -338,4 +389,15 @@ func marshalYAML(t *testing.T, value any) []byte {
 	data, err := yaml.Marshal(value)
 	require.NoError(t, err)
 	return data
+}
+
+func requireValidationFields(t *testing.T, err error, expected map[string]string) {
+	t.Helper()
+	var fields validator.ValidationErrors
+	require.ErrorAs(t, err, &fields)
+	actual := make(map[string]string, len(fields))
+	for _, field := range fields {
+		actual[strings.TrimPrefix(field.Namespace(), "ComponentContract.")] = field.Tag()
+	}
+	require.Equal(t, expected, actual)
 }

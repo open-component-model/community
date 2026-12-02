@@ -72,6 +72,10 @@ errors include YAML field paths and report all invalid fields (after checking th
 API version). Empty API groups and label values remain valid, and a zero node
 count retains its default of one during evaluation.
 
+Use `errors.Is` with the exported contract errors to identify failures. Field
+validation failures expose `validator.ValidationErrors` through `errors.As`, with
+field paths and validation rules available without parsing error messages.
+
 Catalog resolution checks provider **claims**, without installing providers or
 evaluating their own requirements. API requirements match group, kind, and at least
 one listed version; feature requirements match the capability identifier exactly.
@@ -85,6 +89,7 @@ unverified requirements and probe errors are findings in the report; they do not
 change the exit code. Invalid arguments, malformed contracts, missing contract
 resources, and loading or output failures return an error and exit `1`.
 
-Run `task test` for parsing, contract discovery from local CTFs, probe
-orchestration, catalog matching, and CLI tests. Contract tests do not require
-Docker or a registry.
+Run `task test` for schema validation, contract discovery and parsing, catalog
+matching, provider attribution, and CLI reporting through `newRootCmd`. The CLI
+tests use local CTFs as fixtures; repository access and authentication are covered
+by `compver` tests. Docker and the OCM CLI are not required.

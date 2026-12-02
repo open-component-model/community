@@ -88,11 +88,11 @@ func Verify(ctx context.Context, c *ComponentContract, probes ...Probe) (*Result
 		return nil, err
 	}
 	if len(probes) == 0 {
-		return nil, errors.New("at least one probe is required")
+		return nil, ErrNoProbes
 	}
 	for _, probe := range probes {
 		if probe == nil {
-			return nil, errors.New("probe must not be nil")
+			return nil, ErrNilProbe
 		}
 	}
 	result := &Result{
@@ -167,7 +167,7 @@ func (c *ComponentContract) requirements() []Requirement {
 func detailAs[T any](req Requirement) (T, error) {
 	detail, ok := req.Detail.(T)
 	if !ok {
-		return detail, fmt.Errorf("%s: unexpected requirement detail %T", req.Kind, req.Detail)
+		return detail, fmt.Errorf("%s: %w %T", req.Kind, ErrInvalidRequirementDetail, req.Detail)
 	}
 	return detail, nil
 }

@@ -51,7 +51,11 @@ func TestVerifyOutcomes(t *testing.T) {
 				}
 			}
 			if tc.field == "errors" {
-				require.Contains(t, string(data), `"error":"permission denied"`)
+				var reported struct {
+					Error string `json:"error"`
+				}
+				require.NoError(t, json.Unmarshal(fields["errors"][0], &reported))
+				require.Equal(t, "permission denied", reported.Error)
 			}
 		})
 	}
@@ -64,9 +68,9 @@ func TestVerifyOutcomes(t *testing.T) {
 	require.False(t, called)
 	require.Equal(t, "first", result.Satisfied[0].Source)
 	_, err = Verify(t.Context(), c)
-	require.ErrorContains(t, err, "at least one probe")
+	require.ErrorIs(t, err, ErrNoProbes)
 	_, err = Verify(t.Context(), c, nil)
-	require.ErrorContains(t, err, "must not be nil")
+	require.ErrorIs(t, err, ErrNilProbe)
 	_, err = Verify(t.Context(), nil, positive)
 	require.Error(t, err)
 	ctx, cancel := context.WithCancel(t.Context())
@@ -181,17 +185,17 @@ func TestCatalogProbe(t *testing.T) {
 	require.Empty(t, result.Missing)
 	application.Requires.Nodes[0].Count = -1
 	_, err = Verify(t.Context(), application, probe)
-	require.ErrorContains(t, err, "requires.nodes[0].count")
+	requireValidationFields(t, err, map[string]string{"requires.nodes[0].count": "gte"})
 	invalid, err := NewCatalogProbe([]Provider{{Ref: "bad", Contract: nil}})
-	require.ErrorContains(t, err, "provider")
+	require.ErrorIs(t, err, ErrNilContract)
 	require.Nil(t, invalid)
 	invalid, err = NewCatalogProbe([]Provider{{Contract: provider}})
-	require.ErrorContains(t, err, "reference must not be empty")
+	require.ErrorIs(t, err, ErrProviderReferenceRequired)
 	require.Nil(t, invalid)
 	_, _, err = probe.Satisfy(t.Context(), Requirement{Kind: API, Detail: FeatureRequirement{Capability: "wrong detail"}})
-	require.ErrorContains(t, err, "unexpected requirement detail")
+	require.ErrorIs(t, err, ErrInvalidRequirementDetail)
 	_, _, err = probe.Satisfy(t.Context(), Requirement{Kind: Feature, Detail: APIRequirement{Kind: "Thing"}})
-	require.ErrorContains(t, err, "unexpected requirement detail")
+	require.ErrorIs(t, err, ErrInvalidRequirementDetail)
 	_, _, err = probe.Satisfy(t.Context(), Requirement{Kind: API})
-	require.ErrorContains(t, err, "unexpected requirement detail")
+	require.ErrorIs(t, err, ErrInvalidRequirementDetail)
 }

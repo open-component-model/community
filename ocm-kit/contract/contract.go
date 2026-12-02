@@ -15,26 +15,20 @@ import (
 	"github.com/open-component-model/community/ocm-kit/compver"
 )
 
-var (
-	ErrNotFound              = errors.New("component contract resource not found")
-	ErrUnsupportedAPIVersion = errors.New("unsupported component contract apiVersion")
-	ErrProbeNotApplicable    = errors.New("probe does not evaluate this requirement kind")
-)
-
 // Parse accepts exactly one YAML document and rejects unknown or duplicate fields.
 func Parse(data []byte) (*ComponentContract, error) {
 	// Check the document count separately: UnmarshalStrict reads only one
 	// document. Decode a node here so field names come solely from JSON tags below.
 	decoder := yamlv3.NewDecoder(bytes.NewReader(data))
 	if err := decoder.Decode(new(yamlv3.Node)); err != nil {
-		return nil, fmt.Errorf("contract YAML: %w", err)
+		return nil, fmt.Errorf("%w: %w", ErrInvalidYAML, err)
 	}
 	if err := decoder.Decode(new(any)); !errors.Is(err, io.EOF) {
-		return nil, errors.New("contract YAML: expected a single document")
+		return nil, fmt.Errorf("%w: expected a single document", ErrInvalidYAML)
 	}
 	var c ComponentContract
 	if err := yaml.UnmarshalStrict(data, &c); err != nil {
-		return nil, fmt.Errorf("contract YAML: %w", err)
+		return nil, fmt.Errorf("%w: %w", ErrInvalidYAML, err)
 	}
 	if err := c.Validate(); err != nil {
 		return nil, err
@@ -63,7 +57,7 @@ func FindContract(desc *descriptor.Descriptor) (*descriptor.Resource, error) {
 				continue
 			}
 			if found != nil {
-				return nil, errors.New("component has multiple v1 contract resources")
+				return nil, ErrMultipleContracts
 			}
 			found = res
 		}
@@ -92,7 +86,7 @@ func FetchContract(ctx context.Context, repo compver.Repository, desc *descripto
 		}
 	}
 	if matches != 1 {
-		return nil, fmt.Errorf("expected one resource named %q, found %d", res.Name, matches)
+		return nil, fmt.Errorf("%w: expected one resource named %q, found %d", ErrInvalidResource, res.Name, matches)
 	}
 	data, err := repo.ResourceBytes(ctx, desc.Component.Name, desc.Component.Version, res.Name)
 	if err != nil {

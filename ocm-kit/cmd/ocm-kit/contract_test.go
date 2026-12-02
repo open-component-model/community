@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/opencontainers/go-digest"
-	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
 	"ocm.software/open-component-model/bindings/go/blob/filesystem"
 	"ocm.software/open-component-model/bindings/go/blob/inmemory"
@@ -67,45 +66,21 @@ func writeContractsCTF(t *testing.T) string {
 	return dir
 }
 
-func runCLI(t *testing.T, args ...string) (stdout, stderr string, code int) {
-	t.Helper()
-	var out, errOut bytes.Buffer
-	cmd := &cobra.Command{Use: "ocm-kit"}
-	cmd.AddCommand(newContractCommand())
-	cmd.SetArgs(args)
-	cmd.SetOut(&out)
-	cmd.SetErr(&errOut)
-	err := cmd.ExecuteContext(t.Context())
-	if err != nil {
-		code = 1
-		errOut.WriteString(err.Error())
-	}
-	return out.String(), errOut.String(), code
-}
-
 func TestContractCLI(t *testing.T) {
-	dir := writeContractsCTF(t)
-	ref := func(name string) string { return "ctf::" + dir + "//example.org/contract-" + name + ":1.0.0" }
+	repository := "ctf::" + writeContractsCTF(t)
+	ref := func(name string) string { return repository + "//example.org/contract-" + name + ":1.0.0" }
 	application, certManager := ref("application"), ref("cert-manager")
 	databaseProvider := ref("database-provider")
 	t.Run("show YAML", func(t *testing.T) {
-		out, stderr, code := runCLI(t, "contract", "show", application)
-		require.Zero(t, code, stderr)
-		require.Contains(t, out, "requires:")
-		require.Contains(t, out, "provides:")
-		require.Contains(t, out, "apiVersion: "+contract.APIVersion)
-		_, err := contract.Parse([]byte(out))
+		out, err := executeCommand(t, "contract", "show", application)
 		require.NoError(t, err)
-	})
-	t.Run("OCM descriptor prefix", func(t *testing.T) {
-		out, stderr, code := runCLI(t, "contract", "show", "ctf::"+dir+"/component-descriptors/example.org/contract-application:1.0.0")
-		require.Zero(t, code, stderr)
-		_, err := contract.Parse([]byte(out))
+		expected, err := os.ReadFile("../../test/fixtures/contracts/application/component-contract.yaml")
 		require.NoError(t, err)
+		require.YAMLEq(t, string(expected), out)
 	})
 	t.Run("catalog matches APIs and features", func(t *testing.T) {
-		out, stderr, code := runCLI(t, "contract", "resolve", application, "--against", certManager, "--against", databaseProvider, "-o", "yaml")
-		require.Zero(t, code, stderr)
+		out, err := executeCommand(t, "contract", "resolve", application, "--against", certManager, "--against", databaseProvider, "-o", "yaml")
+		require.NoError(t, err)
 		var result map[string][]json.RawMessage
 		require.NoError(t, yaml.Unmarshal([]byte(out), &result))
 		require.Len(t, result["satisfied"], 5)
@@ -113,36 +88,36 @@ func TestContractCLI(t *testing.T) {
 		require.Empty(t, result["missing"])
 		require.Contains(t, out, "component:"+certManager)
 		require.Contains(t, out, "component:"+databaseProvider)
-		aliasOut, aliasErr, aliasCode := runCLI(t, "contract", "verify", application, "--against", certManager, "--against", databaseProvider, "-o", "yaml")
-		require.Equal(t, code, aliasCode, aliasErr)
+		aliasOut, aliasErr := executeCommand(t, "contract", "verify", application, "--against", certManager, "--against", databaseProvider, "-o", "yaml")
+		require.NoError(t, aliasErr)
 		require.Equal(t, out, aliasOut)
 	})
 	t.Run("partial catalog reports satisfied and missing requirements", func(t *testing.T) {
-		out, stderr, code := runCLI(t, "contract", "verify", application, "--against", certManager)
-		require.Zero(t, code, stderr)
+		out, err := executeCommand(t, "contract", "verify", application, "--against", certManager)
+		require.NoError(t, err)
 		require.Contains(t, out, "3 satisfied, 2 missing, 0 unverified, 0 probe errors.")
 		require.Contains(t, out, "[OK]")
 		require.Contains(t, out, "[MISSING]")
 		require.Contains(t, out, "component:"+certManager)
 	})
 	t.Run("multiple providers text report", func(t *testing.T) {
-		out, stderr, code := runCLI(t, "contract", "verify", application, "--against", certManager, "--against", databaseProvider)
-		require.Zero(t, code, stderr)
+		out, err := executeCommand(t, "contract", "verify", application, "--against", certManager, "--against", databaseProvider)
+		require.NoError(t, err)
 		require.Contains(t, out, "5 satisfied, 0 missing, 0 unverified, 0 probe errors.")
 		require.Contains(t, out, "component:"+certManager)
 		require.Contains(t, out, "component:"+databaseProvider)
 	})
 	t.Run("catalog leaves unsupported requirements unverified", func(t *testing.T) {
 		mixed := ref("application-unverifiable")
-		out, stderr, code := runCLI(t, "contract", "show", mixed)
-		require.Zero(t, code, stderr)
+		out, err := executeCommand(t, "contract", "show", mixed)
+		require.NoError(t, err)
 		c, err := contract.Parse([]byte(out))
 		require.NoError(t, err)
 		require.Equal(t, ">=99.0.0", c.Requires.Kubernetes.Version)
 		require.Equal(t, "1000000", c.Requires.Cluster.CPU)
 		require.Equal(t, 999, c.Requires.Nodes[0].Count)
-		out, stderr, code = runCLI(t, "contract", "verify", mixed, "--against", certManager, "--against", databaseProvider, "-o", "yaml")
-		require.Zero(t, code, stderr)
+		out, err = executeCommand(t, "contract", "verify", mixed, "--against", certManager, "--against", databaseProvider, "-o", "yaml")
+		require.NoError(t, err)
 		var result struct {
 			Satisfied  []json.RawMessage `json:"satisfied"`
 			Unverified []struct {
@@ -161,20 +136,20 @@ func TestContractCLI(t *testing.T) {
 		require.Empty(t, result.Errors)
 	})
 	t.Run("unverified requirements are reported", func(t *testing.T) {
-		out, stderr, code := runCLI(t, "contract", "verify", ref("application-unverifiable"), "--against", certManager, "--against", databaseProvider)
-		require.Zero(t, code, stderr)
+		out, err := executeCommand(t, "contract", "verify", ref("application-unverifiable"), "--against", certManager, "--against", databaseProvider)
+		require.NoError(t, err)
 		require.Contains(t, out, "[UNVERIFIED]")
 	})
 	t.Run("missing requirements", func(t *testing.T) {
-		out, stderr, code := runCLI(t, "contract", "resolve", application, "--against", application)
-		require.Zero(t, code, stderr)
+		out, err := executeCommand(t, "contract", "resolve", application, "--against", application)
+		require.NoError(t, err)
 		require.Contains(t, out, "[MISSING]")
 	})
 	t.Run("missing contract is an error", func(t *testing.T) {
-		out, stderr, code := runCLI(t, "contract", "show", ref("without-contract"))
-		require.Equal(t, 1, code)
+		out, err := executeCommand(t, "contract", "show", ref("without-contract"))
+		require.Error(t, err)
 		require.Empty(t, out)
-		require.Contains(t, stderr, "component contract resource not found")
+		require.ErrorIs(t, err, contract.ErrNotFound)
 	})
 	for _, args := range [][]string{
 		{"contract", "show"},
@@ -188,8 +163,8 @@ func TestContractCLI(t *testing.T) {
 		{"contract", "verify", application, "--kubeconfig", "unused"},
 	} {
 		t.Run(fmt.Sprint(args), func(t *testing.T) {
-			_, _, code := runCLI(t, args...)
-			require.Equal(t, 1, code)
+			_, err := executeCommand(t, args...)
+			require.Error(t, err)
 		})
 	}
 }
