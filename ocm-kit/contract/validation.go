@@ -52,7 +52,7 @@ func newContractValidator() *validator.Validate {
 // and include all invalid fields.
 func (c *ComponentContract) Validate() error {
 	if c == nil {
-		return fmt.Errorf("contract must not be nil")
+		return ErrNilContract
 	}
 	// Preserve the sentinel error used by callers to detect unsupported versions.
 	if c.APIVersion != APIVersion {

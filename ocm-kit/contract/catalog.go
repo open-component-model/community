@@ -22,7 +22,7 @@ type CatalogProbe struct {
 func NewCatalogProbe(providers []Provider) (*CatalogProbe, error) {
 	for _, provider := range providers {
 		if provider.Ref == "" {
-			return nil, fmt.Errorf("catalog provider reference must not be empty")
+			return nil, ErrProviderReferenceRequired
 		}
 		if err := provider.Contract.Validate(); err != nil {
 			return nil, fmt.Errorf("provider %q: %w", provider.Ref, err)
