@@ -1,7 +1,6 @@
 package contract
 
 import (
-	"fmt"
 	"reflect"
 	"strings"
 
@@ -53,10 +52,6 @@ func newContractValidator() *validator.Validate {
 func (c *ComponentContract) Validate() error {
 	if c == nil {
 		return ErrNilContract
-	}
-	// Preserve the sentinel error used by callers to detect unsupported versions.
-	if c.APIVersion != APIVersion {
-		return fmt.Errorf("%w: got %q, support %q", ErrUnsupportedAPIVersion, c.APIVersion, APIVersion)
 	}
 	return contractValidator.Struct(c)
 }

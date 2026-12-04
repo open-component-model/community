@@ -16,6 +16,8 @@ import (
 	"github.com/open-component-model/community/ocm-kit/contract"
 )
 
+var ErrorMissingFlag = errors.New("missing flag")
+
 type contractOptions struct {
 	output  string
 	against []string
@@ -31,7 +33,7 @@ func (o *contractOptions) show(cmd *cobra.Command, ref string) error {
 
 func (o *contractOptions) verify(cmd *cobra.Command, ref string) error {
 	if len(o.against) == 0 {
-		return errors.New("supply --against with provider component references")
+		return fmt.Errorf("%w: %s", ErrorMissingFlag, "supply --against with provider component references")
 	}
 	c, canonical, err := loadContract(cmd.Context(), ref)
 	if err != nil {
@@ -120,7 +122,7 @@ func loadContract(ctx context.Context, ref string) (*contract.ComponentContract,
 		return nil, "", err
 	}
 	defer func() { _ = opened.Close() }()
-	c, err := contract.GetContract(ctx, opened.Repository, opened.Descriptor)
+	c, err := contract.GetContract(opened.Descriptor)
 	return c, opened.Ref, err
 }
 
