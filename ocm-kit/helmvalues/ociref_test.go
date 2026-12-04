@@ -105,7 +105,7 @@ func TestResourceOCIReference_RawLegacyType(t *testing.T) {
 // returns ok=false with no error.
 func TestResourceOCIReference_RawNonOCI(t *testing.T) {
 	raw := &runtime.Raw{
-		Type: runtime.Type{Name: "s3", Version: "v1"},
+		Name: "s3", Version: "v1",
 		Data: []byte(`{"type":"s3/v1"}`),
 	}
 	_, ok, err := ResourceOCIReference(descriptor.Resource{Access: raw}, "127.0.0.1:5000/my-components")
@@ -249,13 +249,13 @@ func TestResourceOCIReference_LocalBlobReferenceName(t *testing.T) {
 	res := descriptor.Resource{
 		Access: &v2.LocalBlob{
 			Type:          runtime.NewVersionedType(v2.LocalBlobAccessType, v2.LocalBlobAccessTypeVersion),
-			ReferenceName: "opendefensecloud/arc-apiserver:v0.2.0",
+			ReferenceName: "example/frontend:v0.2.0",
 		},
 	}
 	ref, ok, err := ResourceOCIReference(res, "127.0.0.1:5000/my-components")
 	require.NoError(t, err)
 	require.True(t, ok)
-	require.Equal(t, "127.0.0.1:5000/my-components/opendefensecloud/arc-apiserver:v0.2.0", ref)
+	require.Equal(t, "127.0.0.1:5000/my-components/example/frontend:v0.2.0", ref)
 }
 
 // TestResourceOCIReference_LocalBlobReferenceNameAlreadyAbsolute ensures a
@@ -279,13 +279,13 @@ func TestResourceOCIReference_LocalBlobReferenceNameDigest(t *testing.T) {
 		Digest: getTestDigestDescriptor(),
 		Access: &v2.LocalBlob{
 			Type:          runtime.NewVersionedType(v2.LocalBlobAccessType, v2.LocalBlobAccessTypeVersion),
-			ReferenceName: "opendefensecloud/arc-apiserver:v0.2.0",
+			ReferenceName: "example/frontend:v0.2.0",
 		},
 	}
 	ref, ok, err := ResourceOCIReference(res, "127.0.0.1:5000/my-components")
 	require.NoError(t, err)
 	require.True(t, ok)
-	require.Equal(t, "127.0.0.1:5000/my-components/opendefensecloud/arc-apiserver:v0.2.0@sha256:"+testDigest, ref)
+	require.Equal(t, "127.0.0.1:5000/my-components/example/frontend:v0.2.0@sha256:"+testDigest, ref)
 }
 
 // TestLocalBlobv2OCIReference ensures that LocalBlobv2OCIReference returns
@@ -354,11 +354,9 @@ func TestLocalBlobv2OCIReference(t *testing.T) {
 			Name: "runtime.Raw access with supported mediaType and type",
 			Resource: descriptor.Resource{
 				Access: &runtime.Raw{
-					Data: data,
-					Type: runtime.Type{
-						Name:    v2.LocalBlobAccessType,
-						Version: v2.LocalBlobAccessTypeVersion,
-					},
+					Data:    data,
+					Name:    v2.LocalBlobAccessType,
+					Version: v2.LocalBlobAccessTypeVersion,
 				},
 				Type: "ociArtifact",
 				ElementMeta: descriptor.ElementMeta{

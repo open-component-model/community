@@ -29,8 +29,6 @@ For a smoother development experience, a small `ocm-kit` CLI is also provided, w
 ### Prerequisites
 - Go (the version in `go.mod`; newer Go toolchains fetch it automatically)
 - [Task](https://taskfile.dev/installation/) (run `task --list` for all tasks)
-- `shellcheck` (for `task lint`)
-- Docker (for running e2e tests; `task e2e` builds the OCM CLI itself)
 
 ### Build
 ```bash
@@ -46,20 +44,11 @@ task test
 go test ./helmvalues
 ```
 
-### Run e2e Tests
-```bash
-# Run e2e tests with default version (timestamp-based)
-task e2e
-
-# Run e2e tests with a stable component version
-task e2e -- --version 0.1.0
-
-# Run e2e tests but keep zot registry running
-task e2e -- --keep-zot
-
-# Stop and remove zot registry
-task e2e/stop-zot
-```
+CLI tests run with `task test` or `go test ./cmd/ocm-kit`. They focus on
+command behavior: choosing a template, honoring a local template override, and
+loading pull secrets. A small component is pushed through the OCI client to an
+in-process `go-containerregistry` registry. Reference handling and templating
+are tested in `compver` and `helmvalues`. Docker and the OCM CLI are not required.
 
 ## Releases
 
@@ -450,7 +439,7 @@ should use `ext.ocm.software/helm.values-for`.
 - `ocm.software/open-component-model/bindings/go/*` - OCM v2 SDK (descriptor, oci, repository, blob, ...)
 - `github.com/Masterminds/sprig/v3` - Template functions
 - `github.com/spf13/cobra` - CLI framework
-- `oras.land/oras-go/v2` - OCI registry client and Docker credential resolution
+- `github.com/oras-project/oras-go/v3` - OCI registry client and Docker credential resolution
 
 ## License
 

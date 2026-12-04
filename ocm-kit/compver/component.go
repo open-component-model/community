@@ -3,7 +3,6 @@ package compver
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 
@@ -34,16 +33,16 @@ func Open(ctx context.Context, arg string) (_ *Component, err error) {
 	ref, err := compref.Parse(arg)
 	if err != nil {
 		if strings.Contains(arg, "//") {
-			return nil, err
+			return nil, fmt.Errorf("%w: %w", ErrInvalidReference, err)
 		}
 		// Bare CTF paths select their single component version below.
 		ref = &compref.Ref{Repository: &ctfv1.Repository{FilePath: strings.TrimPrefix(arg, ctfPrefix)}}
 	}
 	if ref.Digest != "" {
-		return nil, errors.New("digest-pinned component references are not supported")
+		return nil, ErrDigestPinnedReference
 	}
 	if ref.Component != "" && ref.Version == "" {
-		return nil, errors.New("component reference must include a version")
+		return nil, ErrVersionRequired
 	}
 	component := &Component{Ref: arg, BaseURL: CTFPlaceholderHost}
 	defer func() {

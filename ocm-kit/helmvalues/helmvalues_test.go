@@ -1,21 +1,26 @@
 package helmvalues
 
 import (
-	"context"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
 
+	"github.com/opencontainers/go-digest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"ocm.software/open-component-model/bindings/go/blob/inmemory"
 	descriptor "ocm.software/open-component-model/bindings/go/descriptor/runtime"
 	v2 "ocm.software/open-component-model/bindings/go/descriptor/v2"
+	"ocm.software/open-component-model/bindings/go/oci"
+	urlresolver "ocm.software/open-component-model/bindings/go/oci/resolver/url"
 	ociaccessv1 "ocm.software/open-component-model/bindings/go/oci/spec/access/v1"
 	"ocm.software/open-component-model/bindings/go/runtime"
 	"sigs.k8s.io/yaml"
 
 	"github.com/open-component-model/community/ocm-kit/compver"
+	testregistry "github.com/open-component-model/community/ocm-kit/test/registry"
 )
 
 // TestRender tests the Render function with various template scenarios
@@ -353,6 +358,44 @@ func mkDescriptor(name, version string, resources ...descriptor.Resource) *descr
 	return d
 }
 
+// pushTemplateComponent populates a registry through the OCI client and opens
+// it through compver, so template downloads exercise the real repository path.
+func pushTemplateComponent(t *testing.T, desc *descriptor.Descriptor, contents map[string][]byte) (*compver.OCIRepository, *descriptor.Descriptor) {
+	t.Helper()
+	server := testregistry.New(t).Start()
+	resolver, err := urlresolver.New(
+		urlresolver.WithBaseURL(strings.TrimPrefix(server.URL, "http://")+"/components"),
+		urlresolver.WithPlainHTTP(true),
+		urlresolver.WithBaseClient(server.AuthClient()),
+	)
+	require.NoError(t, err)
+	client, err := oci.NewRepository(oci.WithResolver(resolver), oci.WithTempDir(t.TempDir()))
+	require.NoError(t, err)
+	desc.Meta.Version = "v2"
+	desc.Component.Provider.Name = "example.org"
+	for i := range desc.Component.Resources {
+		res := &desc.Component.Resources[i]
+		require.Contains(t, contents, res.Name)
+		content := contents[res.Name]
+		if res.Version == "" {
+			res.Version = "1.0.0"
+		}
+		res.Type = "yaml"
+		res.Relation = descriptor.LocalRelation
+		res.Access = &v2.LocalBlob{LocalReference: digest.FromBytes(content).String(), MediaType: "application/x-yaml"}
+		uploaded, err := client.AddLocalResource(t.Context(), desc.Component.Name, desc.Component.Version, res, inmemory.New(bytes.NewReader(content)))
+		require.NoError(t, err)
+		*res = *uploaded
+	}
+	require.NoError(t, client.AddComponentVersion(t.Context(), desc))
+	repo, err := compver.OpenRepository(server.URL+"/components", compver.WithAuthClient(server.AuthClient()))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, repo.Close()) })
+	desc, err = repo.GetComponentVersion(t.Context(), desc.Component.Name, desc.Component.Version)
+	require.NoError(t, err)
+	return repo, desc
+}
+
 // TestGetFirstHelmValuesTemplate verifies FindFirst+Fetch returns the labeled
 // template's content downloaded via the repository.
 func TestGetFirstHelmValuesTemplate(t *testing.T) {
@@ -362,12 +405,9 @@ func TestGetFirstHelmValuesTemplate(t *testing.T) {
 	res.Version = "2.0.0"
 	desc := mkDescriptor("acme.org/app", "1.0.0", res)
 
-	repo := &compver.FakeRepository{
-		Descriptor: desc,
-		Blobs:      map[string][]byte{"values": []byte("replicas: 3")},
-	}
+	repo, desc := pushTemplateComponent(t, desc, map[string][]byte{"values": []byte("replicas: 3")})
 
-	tmpl, err := GetFirstHelmValuesTemplate(context.Background(), repo, desc)
+	tmpl, err := GetFirstHelmValuesTemplate(t.Context(), repo, desc)
 	if err != nil {
 		t.Fatalf("GetFirstHelmValuesTemplate() error = %v", err)
 	}
@@ -386,9 +426,9 @@ func TestGetFirstHelmValuesTemplate(t *testing.T) {
 // carries a helm-values label.
 func TestGetFirstHelmValuesTemplateNotFound(t *testing.T) {
 	desc := mkDescriptor("acme.org/app", "1.0.0", resWithLabel("plain"))
-	repo := &compver.FakeRepository{Descriptor: desc, Blobs: map[string][]byte{}}
+	repo, desc := pushTemplateComponent(t, desc, map[string][]byte{"plain": {}})
 
-	_, err := GetFirstHelmValuesTemplate(context.Background(), repo, desc)
+	_, err := GetFirstHelmValuesTemplate(t.Context(), repo, desc)
 	if !errors.Is(err, ErrNotFound) {
 		t.Errorf("error = %v, want ErrNotFound", err)
 	}
@@ -405,15 +445,12 @@ func TestGetHelmValuesTemplate(t *testing.T) {
 	)
 	desc := mkDescriptor("acme.org/app", "1.0.0", other, values)
 
-	repo := &compver.FakeRepository{
-		Descriptor: desc,
-		Blobs: map[string][]byte{
-			"values": []byte("for: mychart"),
-			"other":  []byte("for: otherchart"),
-		},
-	}
+	repo, desc := pushTemplateComponent(t, desc, map[string][]byte{
+		"values": []byte("for: mychart"),
+		"other":  []byte("for: otherchart"),
+	})
 
-	tmpl, err := GetHelmValuesTemplate(context.Background(), repo, desc, "mychart")
+	tmpl, err := GetHelmValuesTemplate(t.Context(), repo, desc, "mychart")
 	if err != nil {
 		t.Fatalf("GetHelmValuesTemplate() error = %v", err)
 	}
@@ -424,7 +461,7 @@ func TestGetHelmValuesTemplate(t *testing.T) {
 		t.Errorf("TemplateContent = %q, want %q", tmpl.TemplateContent, "for: mychart")
 	}
 
-	_, err = GetHelmValuesTemplate(context.Background(), repo, desc, "no-such-chart")
+	_, err = GetHelmValuesTemplate(t.Context(), repo, desc, "no-such-chart")
 	if !errors.Is(err, ErrNotFound) {
 		t.Errorf("error = %v, want ErrNotFound", err)
 	}
@@ -434,20 +471,16 @@ func TestGetHelmValuesTemplate(t *testing.T) {
 // the component is attached.
 func TestGetRenderingInput(t *testing.T) {
 	ociRes := descriptor.Resource{
-		ElementMeta: descriptor.ElementMeta{
-			ObjectMeta: descriptor.ObjectMeta{Name: "app"},
-		},
+		Name:   "app",
 		Access: &ociaccessv1.OCIImage{ImageReference: "ghcr.io/acme/app:v1"},
 	}
 	// A relative (LocalBlob) resource with only a host-less ReferenceName must be
 	// reconstructed into a host-qualified reference using the repo base URL.
 	relRes := descriptor.Resource{
-		ElementMeta: descriptor.ElementMeta{
-			ObjectMeta: descriptor.ObjectMeta{Name: "rel"},
-		},
+		Name: "rel",
 		Access: &v2.LocalBlob{
 			Type:          runtime.NewVersionedType(v2.LocalBlobAccessType, v2.LocalBlobAccessTypeVersion),
-			ReferenceName: "opendefensecloud/arc-apiserver:v0.2.0",
+			ReferenceName: "example/frontend:v0.2.0",
 		},
 	}
 	// A non-OCI resource must be skipped.
@@ -479,7 +512,7 @@ func TestGetRenderingInput(t *testing.T) {
 	if !ok {
 		t.Fatalf("OCIResources missing key %q", "rel")
 	}
-	wantRel := ImageReference{Host: "127.0.0.1:5000", Repository: "my-components/opendefensecloud/arc-apiserver", Tag: "v0.2.0"}
+	wantRel := ImageReference{Host: "127.0.0.1:5000", Repository: "my-components/example/frontend", Tag: "v0.2.0"}
 	if gotRel != wantRel {
 		t.Errorf("OCIResources[rel] = %#v, want %#v", gotRel, wantRel)
 	}
@@ -489,9 +522,7 @@ func TestGetRenderingInput(t *testing.T) {
 // can be resolved as described here: https://ocm.software/docs/tutorials/working-with-oci/
 func TestGetRenderingInput_NativeOCIAccess(t *testing.T) {
 	res := descriptor.Resource{
-		ElementMeta: descriptor.ElementMeta{
-			ObjectMeta: descriptor.ObjectMeta{Name: "image", Version: "1.0.1"},
-		},
+		Name: "image", Version: "1.0.1",
 		Type: "ociArtifact",
 		Access: &v2.LocalBlob{
 			LocalReference: "sha256:0e54ff336823b4f59c54d4b9965d7c53d3cf15c230d0f5e5924d9ee328e9bc77",
@@ -522,20 +553,20 @@ func TestGetRenderingInput_NativeOCIAccess(t *testing.T) {
 // while absolute image references stay unchanged.
 func TestGetRenderingInput_CTFPlaceholderHost(t *testing.T) {
 	absRes := descriptor.Resource{
-		ElementMeta: descriptor.ElementMeta{ObjectMeta: descriptor.ObjectMeta{Name: "abs"}},
-		Access:      &ociaccessv1.OCIImage{ImageReference: "ghcr.io/acme/app:v1"},
+		Name:   "abs",
+		Access: &ociaccessv1.OCIImage{ImageReference: "ghcr.io/acme/app:v1"},
 	}
 	refNameRes := descriptor.Resource{
-		ElementMeta: descriptor.ElementMeta{ObjectMeta: descriptor.ObjectMeta{Name: "refname"}},
-		Digest:      getTestDigestDescriptor(),
+		Name:   "refname",
+		Digest: getTestDigestDescriptor(),
 		Access: &v2.LocalBlob{
 			Type:          runtime.NewVersionedType(v2.LocalBlobAccessType, v2.LocalBlobAccessTypeVersion),
-			ReferenceName: "opendefensecloud/arc-apiserver:v0.2.0",
+			ReferenceName: "example/frontend:v0.2.0",
 		},
 	}
 	embeddedRes := descriptor.Resource{
-		ElementMeta: descriptor.ElementMeta{ObjectMeta: descriptor.ObjectMeta{Name: "embedded", Version: "1.0.1"}},
-		Type:        "ociImage",
+		Name: "embedded", Version: "1.0.1",
+		Type: "ociImage",
 		Access: &v2.LocalBlob{
 			Type:           runtime.NewVersionedType(v2.LocalBlobAccessType, v2.LocalBlobAccessTypeVersion),
 			LocalReference: "sha256:" + testDigest,
@@ -550,7 +581,7 @@ func TestGetRenderingInput_CTFPlaceholderHost(t *testing.T) {
 		"abs": {Host: "ghcr.io", Repository: "acme/app", Tag: "v1"},
 		"refname": {
 			Host:       "REGISTRY",
-			Repository: "opendefensecloud/arc-apiserver",
+			Repository: "example/frontend",
 			Tag:        "v0.2.0",
 			Digest:     "sha256:" + testDigest,
 		},
