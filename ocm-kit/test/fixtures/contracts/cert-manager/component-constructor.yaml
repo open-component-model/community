@@ -2,15 +2,21 @@ name: example.org/contract-cert-manager
 version: 1.0.0
 provider:
   name: example.org
-resources:
-  - name: component-contract
-    version: 1.0.0
-    type: yaml
-    relation: local
-    labels:
-      - name: ext.ocm.software/component-contract
-        value: v1
-    input:
-      type: file/v1
-      path: component-contract.yaml
-      mediaType: application/vnd.ext.ocm.software.component-contract+yaml
+labels:
+  - name: ext.ocm.software/component-contract.provides
+    version: v1
+    signing: true
+    value:
+      apis:
+        - group: cert-manager.io
+          kind: Certificate
+          versions: [v1]
+        - group: cert-manager.io
+          kind: Issuer
+          versions: [v1]
+        - group: cert-manager.io
+          kind: ClusterIssuer
+          versions: [v1]
+      features:
+        - capability: cert-manager.io/controller
+          hint: Provides the controller and API definitions; issuers require configuration.
