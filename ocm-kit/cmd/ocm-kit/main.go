@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	descriptor "ocm.software/open-component-model/bindings/go/descriptor/runtime"
+	"sigs.k8s.io/yaml"
 
 	"github.com/open-component-model/community/ocm-kit/compver"
 	"github.com/open-component-model/community/ocm-kit/helmvalues"
@@ -57,6 +58,7 @@ Component-local images from a CTF render with the placeholder host REGISTRY, bec
 	rootCmd.Flags().StringVarP(&opts.chartResName, "chart-resource", "r", "", "Name of the Helm chart resource in the component to render a specific helm values template")
 	rootCmd.Flags().StringVarP(&opts.localHelmValuesTemplate, "local-helm-values-template", "f", "", "Path to a local Helm values template file (overrides component template)")
 	rootCmd.Flags().StringVarP(&opts.pullSecretsFilePath, "pull-secrets-file", "p", "", "Path to a pull secrets JSON file mapping registries to Kubernetes secret names")
+	rootCmd.Flags().StringVar(&opts.configPath, "additional-config-file", "", "File containing additional configuration values in YAML format")
 
 	return rootCmd
 }
@@ -65,6 +67,10 @@ type options struct {
 	chartResName            string
 	localHelmValuesTemplate string
 	pullSecretsFilePath     string
+
+	// configPath contains an optional file containing values
+	// for the .Config map
+	configPath string
 }
 
 // render renders the selected Helm values template of desc, resolving
@@ -109,6 +115,17 @@ func (o *options) render(ctx context.Context, out io.Writer, repo compver.Reposi
 			return fmt.Errorf("failed to parse pull secrets file: %w", err)
 		}
 		input.PullSecrets = ps
+	}
+
+	if o.configPath != "" {
+		data, err := os.ReadFile(o.configPath)
+		if err != nil {
+			return fmt.Errorf("failed to read config file: %w", err)
+		}
+		// An empty file leaves input.Config nil.
+		if err := yaml.Unmarshal(data, &input.Config); err != nil {
+			return fmt.Errorf("failed to parse config file %s (must be a YAML mapping): %w", o.configPath, err)
+		}
 	}
 
 	output, err := helmvalues.Render(template, input)
