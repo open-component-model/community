@@ -8,9 +8,9 @@ import (
 	"syscall"
 
 	"github.com/spf13/cobra"
-	"gopkg.in/yaml.v3"
 
 	descriptor "ocm.software/open-component-model/bindings/go/descriptor/runtime"
+	"sigs.k8s.io/yaml"
 
 	"github.com/open-component-model/community/ocm-kit/compver"
 	"github.com/open-component-model/community/ocm-kit/helmvalues"
@@ -50,7 +50,7 @@ Component-local images from a CTF render with the placeholder host REGISTRY, bec
 	rootCmd.Flags().StringVarP(&opts.chartResName, "chart-resource", "r", "", "Name of the Helm chart resource in the component to render a specific helm values template")
 	rootCmd.Flags().StringVarP(&opts.localHelmValuesTemplate, "local-helm-values-template", "f", "", "Path to a local Helm values template file (overrides component template)")
 	rootCmd.Flags().StringVarP(&opts.pullSecretsFilePath, "pull-secrets-file", "p", "", "Path to a pull secrets JSON file mapping registries to Kubernetes secret names")
-	rootCmd.Flags().StringVarP(&opts.configPath, "additional-config-files", "", "", "File containing additional configuration values in YAML format")
+	rootCmd.Flags().StringVar(&opts.configPath, "additional-config-file", "", "File containing additional configuration values in YAML format")
 
 	if err := rootCmd.Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -113,16 +113,14 @@ func (o *options) render(ctx context.Context, repo compver.Repository, desc *des
 	}
 
 	if o.configPath != "" {
-		var configmap map[string]any
-		f, err := os.Open(o.configPath)
+		data, err := os.ReadFile(o.configPath)
 		if err != nil {
-			return fmt.Errorf("opening file %s: %w", o.configPath, err)
+			return fmt.Errorf("failed to read config file: %w", err)
 		}
-		defer func() { _ = f.Close() }()
-		if err := yaml.NewDecoder(f).Decode(&configmap); err != nil {
-			return fmt.Errorf("decoding config from file %s: %w", o.configPath, err)
+		// An empty file leaves input.Config nil.
+		if err := yaml.Unmarshal(data, &input.Config); err != nil {
+			return fmt.Errorf("failed to parse config file %s (must be a YAML mapping): %w", o.configPath, err)
 		}
-		input.Config = configmap
 	}
 
 	output, err := helmvalues.Render(template, input)

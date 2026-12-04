@@ -7,14 +7,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/flusflas/dipper"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"gopkg.in/yaml.v3"
 	descriptor "ocm.software/open-component-model/bindings/go/descriptor/runtime"
 	v2 "ocm.software/open-component-model/bindings/go/descriptor/v2"
 	ociaccessv1 "ocm.software/open-component-model/bindings/go/oci/spec/access/v1"
 	"ocm.software/open-component-model/bindings/go/runtime"
+	"sigs.k8s.io/yaml"
 
 	"github.com/open-component-model/community/ocm-kit/compver"
 )
@@ -565,53 +564,33 @@ func TestGetRenderingInput_CTFPlaceholderHost(t *testing.T) {
 }
 
 func TestRenderWithAdditionalConfig(t *testing.T) {
-	a, r := assert.New(t), require.New(t)
-	dip := dipper.New(dipper.Options{Separator: "."})
-	input := &RenderingInput{
-		OCIResources: map[string]ImageReference{
-			"myimage": mkImageRef("ghcr.io/myorg/myapp/myimage:3.0.0"),
-		},
-		Config: map[string]any{
-			"myval": "something",
-		},
+	tests := []struct {
+		name   string
+		config map[string]any
+		want   any
+	}{
+		{name: "set", config: map[string]any{"myval": "something"}, want: "something"},
+		{name: "nil", config: nil, want: nil},
 	}
-	tmpl := &HelmValuesTemplate{
-		ResourceName:    "myresource",
-		ResourceVersion: "1.0.0",
-		TemplateContent: `
-myval: {{ if .Config }}{{ .Config.myval }}{{ end }}
-`,
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			input := &RenderingInput{
+				OCIResources: map[string]ImageReference{
+					"myimage": mkImageRef("ghcr.io/myorg/myapp/myimage:3.0.0"),
+				},
+				Config: tt.config,
+			}
+			tmpl := &HelmValuesTemplate{
+				ResourceName:    "myresource",
+				ResourceVersion: "1.0.0",
+				TemplateContent: "myval: {{ dig \"myval\" \"\" .Config }}\n",
+			}
+
+			res, err := Render(tmpl, input)
+			require.NoError(t, err)
+			var values map[string]any
+			require.NoError(t, yaml.Unmarshal([]byte(res), &values))
+			assert.Equal(t, tt.want, values["myval"])
+		})
 	}
-
-	res, err := Render(tmpl, input)
-	r.NoError(err)
-	var values map[string]any
-	r.NoError(yaml.Unmarshal([]byte(res), &values))
-
-	a.Equal("something", dip.Get(values, "myval"))
-}
-
-func TestRenderWithEmptyAdditionalConfig(t *testing.T) {
-	a, r := assert.New(t), require.New(t)
-	dip := dipper.New(dipper.Options{Separator: "."})
-	input := &RenderingInput{
-		OCIResources: map[string]ImageReference{
-			"myimage": mkImageRef("ghcr.io/myorg/myapp/myimage:3.0.0"),
-		},
-		Config: nil,
-	}
-	tmpl := &HelmValuesTemplate{
-		ResourceName:    "myresource",
-		ResourceVersion: "1.0.0",
-		TemplateContent: `
-myval: {{ if .Config }}{{ .Config.myval }}{{ end }}
-`,
-	}
-
-	res, err := Render(tmpl, input)
-	r.NoError(err)
-	var values map[string]any
-	r.NoError(yaml.Unmarshal([]byte(res), &values))
-
-	a.Equal(nil, dip.Get(values, "myval"))
 }

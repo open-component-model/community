@@ -396,6 +396,38 @@ providing access to:
 - References
 - Repository contexts
 
+### Additional Configuration
+
+`ocm-kit` supports passing additional configuration values to the template rendering process via a YAML file.
+This allows for more flexible and dynamic template rendering based on user-defined parameters.
+
+The additional configuration values are available in the template under the `.Config` variable.
+Because templates render with `missingkey=error`, use sprig's `dig` (or `index`) to read
+keys that may be absent; `.Config.my.value` fails if the key or the file is missing.
+
+For example, create a file `values.yaml` with the following content:
+
+```yaml
+my:
+  value: "Hello, OCM!"
+```
+
+and use it in a helm values template like this:
+
+```yaml
+{{- $image := index .OCIResources "my-image" }}
+image:
+  repository: {{ $image.Host }}/{{ $image.Repository }}
+  tag: {{ $image.Tag }}
+greeting: {{ dig "my" "value" "default" .Config }}
+```
+
+and then run the CLI with the additional config file:
+
+```bash
+ocm-kit "<component-version>" --additional-config-file ./values.yaml
+```
+
 ## Resource Labeling
 
 Helm values templates should be labeled in the OCM component descriptor with the
