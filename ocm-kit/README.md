@@ -1,6 +1,5 @@
 # ocm-kit
 
-[![Go Report Card](https://goreportcard.com/badge/github.com/open-component-model/community/ocm-kit)](https://goreportcard.com/report/github.com/open-component-model/community/ocm-kit)
 [![Go Reference](https://pkg.go.dev/badge/github.com/open-component-model/community/ocm-kit.svg)](https://pkg.go.dev/github.com/open-component-model/community/ocm-kit)
 
 A Go library and CLI tool for working with Open Component Model (OCM) Helm values templates.
