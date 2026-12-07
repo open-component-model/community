@@ -17,6 +17,7 @@ import (
 	urlresolver "ocm.software/open-component-model/bindings/go/oci/resolver/url"
 	ociaccessv1 "ocm.software/open-component-model/bindings/go/oci/spec/access/v1"
 	"ocm.software/open-component-model/bindings/go/runtime"
+	"sigs.k8s.io/yaml"
 
 	"github.com/open-component-model/community/ocm-kit/compver"
 	testregistry "github.com/open-component-model/community/ocm-kit/test/registry"
@@ -591,4 +592,36 @@ func TestGetRenderingInput_CTFPlaceholderHost(t *testing.T) {
 			Digest:     "sha256:" + testDigest,
 		},
 	}, input.OCIResources)
+}
+
+func TestRenderWithAdditionalConfig(t *testing.T) {
+	tests := []struct {
+		name   string
+		config map[string]any
+		want   any
+	}{
+		{name: "set", config: map[string]any{"myval": "something"}, want: "something"},
+		{name: "nil", config: nil, want: nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			input := &RenderingInput{
+				OCIResources: map[string]ImageReference{
+					"myimage": mkImageRef("ghcr.io/myorg/myapp/myimage:3.0.0"),
+				},
+				Config: tt.config,
+			}
+			tmpl := &HelmValuesTemplate{
+				ResourceName:    "myresource",
+				ResourceVersion: "1.0.0",
+				TemplateContent: "myval: {{ dig \"myval\" \"\" .Config }}\n",
+			}
+
+			res, err := Render(tmpl, input)
+			require.NoError(t, err)
+			var values map[string]any
+			require.NoError(t, yaml.Unmarshal([]byte(res), &values))
+			assert.Equal(t, tt.want, values["myval"])
+		})
+	}
 }
