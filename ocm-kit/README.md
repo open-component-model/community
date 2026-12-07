@@ -436,8 +436,8 @@ should use `ext.ocm.software/helm.values-for`.
 
 ## Component contracts
 
-See the [component contracts guide](docs/component-contracts.md) for the schema,
-CLI and library usage, examples, and verification behavior.
+See the [component contracts guide](docs/component-contracts.md) for authoring
+labels and checking what a component requires and provides.
 
 ## License
 
