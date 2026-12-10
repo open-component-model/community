@@ -60,6 +60,8 @@ Component-local images from a CTF render with the placeholder host REGISTRY, bec
 	rootCmd.Flags().StringVarP(&opts.pullSecretsFilePath, "pull-secrets-file", "p", "", "Path to a pull secrets JSON file mapping registries to Kubernetes secret names")
 	rootCmd.Flags().StringVar(&opts.configPath, "additional-config-file", "", "File containing additional configuration values in YAML format")
 
+	rootCmd.AddCommand(newContractCommand())
+
 	return rootCmd
 }
 

@@ -1,0 +1,16 @@
+name: example.org/contract-database-provider
+version: 1.0.0
+provider:
+  name: example.org
+labels:
+  - name: ext.ocm.software/component-contract.provides
+    version: v1
+    signing: true
+    value:
+      apis:
+        - group: database.example.org
+          kind: PostgresCluster
+          versions: [v1]
+      features:
+        - capability: database.example.org/postgresql
+          hint: Provides the PostgreSQL operator and its cluster API.

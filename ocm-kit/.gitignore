@@ -45,3 +45,6 @@ deep-docs/
 
 # release build output
 /dist/
+
+# CTF archives
+ctf/
