@@ -11,7 +11,11 @@ import (
 // Probe evaluates a requirement. Verify checks cancellation around probe calls;
 // probes that perform I/O should pass the context to their client operations.
 type Probe interface {
-	Satisfy(ctx context.Context, req Requirement) (satisfied bool, source string, err error)
+	// Satisfy returns optional, probe-defined evidence, used only when satisfied
+	// is true and err is nil. A nil source does not prevent satisfaction.
+	// Evidence need not be printable or serializable, but any evidence included
+	// in a report must be safe to expose.
+	Satisfy(ctx context.Context, req Requirement) (satisfied bool, source any, err error)
 }
 
 type RequirementKind string
@@ -30,9 +34,19 @@ func (r Requirement) String() string {
 	return strings.TrimSpace(fmt.Sprintf("%s %s", r.Kind, r.Detail))
 }
 
+// DetailAs returns the requirement detail as T. If the type assertion fails,
+// it returns the zero value of T and an error wrapping ErrInvalidRequirementDetail.
+func (r Requirement) DetailAs[T any]() (T, error) {
+	detail, ok := r.Detail.(T)
+	if !ok {
+		return detail, fmt.Errorf("%s: %w %T", r.Kind, ErrInvalidRequirementDetail, r.Detail)
+	}
+	return detail, nil
+}
+
 type SatisfiedRequirement struct {
 	Requirement Requirement `json:"requirement"`
-	Source      string      `json:"source"`
+	Source      any         `json:"source"`
 }
 
 type ProbeError struct {
@@ -61,7 +75,11 @@ type Result struct {
 func (r Result) String() string {
 	var text strings.Builder
 	for _, satisfied := range r.Satisfied {
-		_, _ = fmt.Fprintf(&text, "[OK] %s (%s)\n", satisfied.Requirement, satisfied.Source)
+		_, _ = fmt.Fprintf(&text, "[OK] %s", satisfied.Requirement)
+		if satisfied.Source != nil {
+			_, _ = fmt.Fprintf(&text, " (%v)", satisfied.Source)
+		}
+		text.WriteByte('\n')
 	}
 	for _, missing := range r.Missing {
 		_, _ = fmt.Fprintf(&text, "[MISSING] %s\n", missing)
@@ -147,12 +165,4 @@ func (c *ComponentContract) requirements() []Requirement {
 		requirements = append(requirements, Requirement{Kind: Feature, Detail: feature})
 	}
 	return requirements
-}
-
-func detailAs[T any](req Requirement) (T, error) {
-	detail, ok := req.Detail.(T)
-	if !ok {
-		return detail, fmt.Errorf("%s: %w %T", req.Kind, ErrInvalidRequirementDetail, req.Detail)
-	}
-	return detail, nil
 }

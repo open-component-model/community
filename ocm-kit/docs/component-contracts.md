@@ -72,5 +72,5 @@ ocm-kit contract verify test/fixtures/contracts/application/ctf \
 ```
 
 In Go, use [`contract.GetContract`](../contract/contract.go) to read and validate
-a loaded descriptor. Evaluate it with `contract.Verify` and a catalog probe
-from `contract.NewCatalogProbe`, or supply your own probes.
+a loaded descriptor. Evaluate it with `contract.Verify` and a probe from
+[`components.NewProbe`](../contract/components/probe.go), or supply your own probes.

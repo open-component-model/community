@@ -14,6 +14,7 @@ import (
 
 	"github.com/open-component-model/community/ocm-kit/compver"
 	"github.com/open-component-model/community/ocm-kit/contract"
+	"github.com/open-component-model/community/ocm-kit/contract/components"
 )
 
 var ErrorMissingFlag = errors.New("missing flag")
@@ -39,18 +40,18 @@ func (o *contractOptions) verify(cmd *cobra.Command, ref string) error {
 	if err != nil {
 		return err
 	}
-	var providers []contract.Provider
-	for _, providerRef := range o.against {
-		provider, source, err := loadContract(cmd.Context(), providerRef)
+	var candidates []components.Candidate
+	for _, candidateRef := range o.against {
+		contract, source, err := loadContract(cmd.Context(), candidateRef)
 		if err != nil {
-			return fmt.Errorf("provider %q: %w", providerRef, err)
+			return fmt.Errorf("provider %q: %w", candidateRef, err)
 		}
-		providers = append(providers, contract.Provider{
+		candidates = append(candidates, components.Candidate{
 			Ref:      source,
-			Contract: provider,
+			Contract: contract,
 		})
 	}
-	probe, err := contract.NewCatalogProbe(providers)
+	probe, err := components.NewProbe(candidates)
 	if err != nil {
 		return err
 	}

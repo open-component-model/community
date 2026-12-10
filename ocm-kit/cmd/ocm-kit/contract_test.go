@@ -1,12 +1,15 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"testing"
 
 	"github.com/open-component-model/community/ocm-kit/contract"
+	"github.com/open-component-model/community/ocm-kit/contract/components"
 	"github.com/stretchr/testify/require"
 	descriptor "ocm.software/open-component-model/bindings/go/descriptor/runtime"
+	"sigs.k8s.io/yaml"
 )
 
 func TestContractRequiresProvider(t *testing.T) {
@@ -17,6 +20,38 @@ func TestContractRequiresProvider(t *testing.T) {
 			require.Empty(t, out)
 		})
 	}
+}
+
+func TestContractVerifySourceOutput(t *testing.T) {
+	const capability = "example.org/database"
+	const providerRef = capability + ":1.0.0"
+	consumer := &contract.ComponentContract{
+		Requires: contract.Requires{Features: []contract.FeatureRequirement{{Capability: capability}}},
+	}
+	probe, err := components.NewProbe([]components.Candidate{{
+		Ref: providerRef,
+		Contract: &contract.ComponentContract{
+			Provides: contract.Provides{Features: []contract.FeatureDeclaration{{Capability: capability}}},
+		},
+	}})
+	require.NoError(t, err)
+	result, err := contract.Verify(t.Context(), consumer, probe)
+	require.NoError(t, err)
+
+	var out bytes.Buffer
+	require.NoError(t, writeResult(&out, "example.org/application:1.0.0", result))
+	require.Contains(t, out.String(), "[OK] features capability=example.org/database ([example.org/database:1.0.0])\n")
+
+	out.Reset()
+	require.NoError(t, writeYAML(&out, result))
+	var report struct {
+		Satisfied []struct {
+			Source []string `json:"source"`
+		} `json:"satisfied"`
+	}
+	require.NoError(t, yaml.Unmarshal(out.Bytes(), &report))
+	require.Len(t, report.Satisfied, 1)
+	require.Equal(t, []string{"example.org/database:1.0.0"}, report.Satisfied[0].Source)
 }
 
 func TestContractShow(t *testing.T) {
