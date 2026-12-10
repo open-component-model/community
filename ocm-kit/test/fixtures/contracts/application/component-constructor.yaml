@@ -28,7 +28,3 @@ labels:
     value:
       features:
         - capability: example.org/application
-          endpoints:
-            - name: web
-              port: 443
-              protocol: HTTPS

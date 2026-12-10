@@ -59,7 +59,8 @@ func TestGetContract(t *testing.T) {
 		value string
 	}{
 		{"null", `null`},
-		{"duplicate JSON member", `{"cluster":{"cpu":"1","cpu":"2"}}`},
+		{"duplicate top-level member", `{"features":[],"features":[]}`},
+		{"duplicate nested member", `{"features":[{"capability":"example.org/one","capability":"example.org/two"}]}`},
 		{"incorrect field casing", `{"Features":[]}`},
 		{"forbidden apiVersion", `{"apiVersion":"v1"}`},
 	} {
@@ -70,7 +71,7 @@ func TestGetContract(t *testing.T) {
 	}
 
 	for _, invalid := range []descriptor.Label{
-		label(RequiresLabelName, `{"cluster":{"cpu":"0"}}`),
+		label(RequiresLabelName, `{"apis":[{"kind": " "}]}`),
 		label(ProvidesLabelName, `{"features":[{"capability":" "}]}`),
 	} {
 		t.Run("rejects invalid content in "+invalid.Name, func(t *testing.T) {

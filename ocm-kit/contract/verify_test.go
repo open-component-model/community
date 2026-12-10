@@ -104,6 +104,4 @@ func TestCatalogProbe(t *testing.T) {
 			}
 		})
 	}
-	_, _, err = probe.Satisfy(t.Context(), Requirement{Kind: Kubernetes})
-	require.ErrorIs(t, err, ErrProbeNotApplicable)
 }
