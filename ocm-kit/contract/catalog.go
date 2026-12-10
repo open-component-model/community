@@ -13,7 +13,7 @@ type Provider struct {
 }
 
 // CatalogProbe matches API and feature requirements against component claims.
-// It does not evaluate Kubernetes version or capacity requirements or inspect a cluster.
+// It does not inspect a live cluster.
 type CatalogProbe struct {
 	providers []Provider
 }

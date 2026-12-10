@@ -17,11 +17,8 @@ type Probe interface {
 type RequirementKind string
 
 const (
-	Kubernetes RequirementKind = "kubernetes"
-	Cluster    RequirementKind = "cluster"
-	Node       RequirementKind = "nodes"
-	API        RequirementKind = "apis"
-	Feature    RequirementKind = "features"
+	API     RequirementKind = "apis"
+	Feature RequirementKind = "features"
 )
 
 type Requirement struct {
@@ -143,18 +140,6 @@ func Verify(ctx context.Context, c *ComponentContract, probes ...Probe) (*Result
 
 func (c *ComponentContract) requirements() []Requirement {
 	var requirements []Requirement
-	if c.Requires.Kubernetes != nil {
-		requirements = append(requirements, Requirement{Kind: Kubernetes, Detail: *c.Requires.Kubernetes})
-	}
-	if c.Requires.Cluster != nil {
-		requirements = append(requirements, Requirement{Kind: Cluster, Detail: *c.Requires.Cluster})
-	}
-	for _, node := range c.Requires.Nodes {
-		if node.Count == 0 {
-			node.Count = 1
-		}
-		requirements = append(requirements, Requirement{Kind: Node, Detail: node})
-	}
 	for _, api := range c.Requires.APIs {
 		requirements = append(requirements, Requirement{Kind: API, Detail: api})
 	}

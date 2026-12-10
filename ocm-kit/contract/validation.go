@@ -4,10 +4,7 @@ import (
 	"reflect"
 	"strings"
 
-	"github.com/Masterminds/semver/v3"
 	"github.com/go-playground/validator/v10"
-	"k8s.io/apimachinery/pkg/api/resource"
-	"k8s.io/apimachinery/pkg/util/validation"
 )
 
 // Configure once before use; the validator caches struct metadata and is safe
@@ -23,20 +20,6 @@ func newContractValidator() *validator.Validate {
 	for name, rule := range map[string]validator.Func{
 		"notblank": func(fl validator.FieldLevel) bool {
 			return strings.TrimSpace(fl.Field().String()) != ""
-		},
-		"semver_constraint": func(fl validator.FieldLevel) bool {
-			_, err := semver.NewConstraint(fl.Field().String())
-			return err == nil
-		},
-		"positive_quantity": func(fl validator.FieldLevel) bool {
-			q, err := resource.ParseQuantity(fl.Field().String())
-			return err == nil && q.Sign() > 0
-		},
-		"qualified_name": func(fl validator.FieldLevel) bool {
-			return len(validation.IsQualifiedName(fl.Field().String())) == 0
-		},
-		"label_value": func(fl validator.FieldLevel) bool {
-			return len(validation.IsValidLabelValue(fl.Field().String())) == 0
 		},
 	} {
 		if err := v.RegisterValidation(name, rule); err != nil {

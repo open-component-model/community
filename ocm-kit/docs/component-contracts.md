@@ -32,13 +32,8 @@ Duplicate labels, unknown or duplicate fields, and invalid values are rejected.
 - `apis` entries identify a `group`, `kind`, and one or more `versions`. Use an
   empty group for core Kubernetes APIs. A match needs the same group and kind
   and at least one shared version.
-- `features` entries match by exact `capability`. A requirement can add a `hint`;
-  a provision can list `endpoints` (`name`, `port`, `protocol`). Neither is checked.
-- Requirements can also declare a `kubernetes.version` constraint, `cluster`
-  capacity, or `nodes` constraints. Capacity fields are `cpu`, `memory`,
-  `devices` (`resource`, `count`), and `labels`; node entries also have a `count`
-  that defaults to one. These fields are validated but reported as `Unverified`
-  by catalog matching.
+- `features` entries match by exact `capability`. Requirements and provisions
+  can add a `hint`. Matching ignores hints.
 
 ## Inspect and verify
 
@@ -50,12 +45,13 @@ Add providers by repeating `--against` or using a comma-separated list. `resolve
 is an alias for `verify`; use `-o yaml` for a structured report instead of text.
 
 Both commands accept OCI and CTF references. A printed report exits `0`, even
-with missing or unverified requirements or probe errors. Invalid arguments,
-missing or invalid contracts, and load or output errors exit `1`.
+with missing requirements. Invalid arguments, missing or invalid contracts, and
+load or output errors exit `1`.
 
-From `ocm-kit/`, try the [three fixtures](../test/fixtures/contracts). Rebuild
-old single-label or resource-based examples in fresh CTF paths. To migrate a
-published contract, publish a new component version and sign it again if needed.
+From `ocm-kit/`, try the [three fixtures](../test/fixtures/contracts). If you
+built them before a contract change, rebuild them in fresh CTF paths. To
+migrate a published contract, publish a new component version and sign it again
+if needed.
 
 ```bash
 for fixture in application cert-manager database-provider; do
