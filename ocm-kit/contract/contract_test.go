@@ -2,13 +2,10 @@ package contract
 
 import (
 	"encoding/json/jsontext"
-	"os"
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	constructor "ocm.software/open-component-model/bindings/go/constructor/spec/v1"
 	descriptor "ocm.software/open-component-model/bindings/go/descriptor/runtime"
-	"sigs.k8s.io/yaml"
 )
 
 func TestGetContract(t *testing.T) {
@@ -81,14 +78,4 @@ func TestGetContract(t *testing.T) {
 			require.Nil(t, c)
 		})
 	}
-}
-
-func fixture(t *testing.T, name string) descriptor.Component {
-	t.Helper()
-	data, err := os.ReadFile("../test/fixtures/contracts/" + name + "/component-constructor.yaml")
-	require.NoError(t, err)
-	require.NoError(t, constructor.ValidateRawYAML(data))
-	var component constructor.Component
-	require.NoError(t, yaml.UnmarshalStrict(data, &component))
-	return constructor.ConvertToRuntimeComponent(component)
 }

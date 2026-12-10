@@ -21,8 +21,6 @@ var (
 	ErrNoProbes = errors.New("at least one probe is required")
 	// ErrNilProbe indicates a nil entry in the supplied probes.
 	ErrNilProbe = errors.New("probe must not be nil")
-	// ErrProviderReferenceRequired indicates a provider without a component reference.
-	ErrProviderReferenceRequired = errors.New("catalog provider reference must not be empty")
 	// ErrInvalidRequirementDetail indicates details inconsistent with the requirement kind.
 	ErrInvalidRequirementDetail = errors.New("unexpected requirement detail")
 )

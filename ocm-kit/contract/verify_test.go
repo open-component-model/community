@@ -2,36 +2,37 @@ package contract
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	descriptor "ocm.software/open-component-model/bindings/go/descriptor/runtime"
 )
 
-type probeFunc func(context.Context, Requirement) (bool, string, error)
+type probeFunc func(context.Context, Requirement) (bool, any, error)
 
-func (f probeFunc) Satisfy(ctx context.Context, req Requirement) (bool, string, error) {
+func (f probeFunc) Satisfy(ctx context.Context, req Requirement) (bool, any, error) {
 	return f(ctx, req)
 }
 
 func TestVerifyOutcomes(t *testing.T) {
 	c := &ComponentContract{Requires: Requires{Features: []FeatureRequirement{{Capability: "example.org/service"}}}}
 	probeErr := errors.New("permission denied")
-	failed := probeFunc(func(context.Context, Requirement) (bool, string, error) {
-		return false, "", probeErr
+	firstEvidence := []string{"example.org/service-a", "example.org/service-b"}
+	failed := probeFunc(func(context.Context, Requirement) (bool, any, error) {
+		return false, nil, probeErr
 	})
-	negative := probeFunc(func(context.Context, Requirement) (bool, string, error) {
-		return false, "", nil
+	negative := probeFunc(func(context.Context, Requirement) (bool, any, error) {
+		return false, nil, nil
 	})
-	positive := probeFunc(func(context.Context, Requirement) (bool, string, error) {
-		return true, "satisfied", nil
+	positive := probeFunc(func(context.Context, Requirement) (bool, any, error) {
+		return true, firstEvidence, nil
 	})
-	inapplicable := probeFunc(func(context.Context, Requirement) (bool, string, error) {
-		return false, "", ErrProbeNotApplicable
+	inapplicable := probeFunc(func(context.Context, Requirement) (bool, any, error) {
+		return false, nil, ErrProbeNotApplicable
 	})
-	second := probeFunc(func(context.Context, Requirement) (bool, string, error) {
-		return true, "second", nil
+	second := probeFunc(func(context.Context, Requirement) (bool, any, error) {
+		return true, []string{"example.org/service-c"}, nil
 	})
 	type counts struct{ satisfied, missing, unverified, failed int }
 	for _, tc := range []struct {
@@ -54,7 +55,8 @@ func TestVerifyOutcomes(t *testing.T) {
 				failed:     len(result.Errors),
 			})
 			if tc.want.satisfied != 0 {
-				require.Equal(t, "satisfied", result.Satisfied[0].Source)
+				require.Equal(t, firstEvidence, result.Satisfied[0].Source)
+				require.Contains(t, result.String(), "[example.org/service-a example.org/service-b]")
 			}
 			if tc.want.failed != 0 {
 				require.ErrorIs(t, result.Errors[0].Err, probeErr)
@@ -62,46 +64,40 @@ func TestVerifyOutcomes(t *testing.T) {
 		})
 	}
 
-	cancelled := probeFunc(func(context.Context, Requirement) (bool, string, error) {
+	t.Run("success without evidence", func(t *testing.T) {
+		probe := probeFunc(func(context.Context, Requirement) (bool, any, error) {
+			return true, nil, nil
+		})
+		result, err := Verify(t.Context(), c, probe)
+		require.NoError(t, err)
+		require.Len(t, result.Satisfied, 1)
+		require.Nil(t, result.Satisfied[0].Source)
+		require.Contains(t, result.String(), "[OK] features capability=example.org/service\n")
+		data, err := json.Marshal(result)
+		require.NoError(t, err)
+		require.Contains(t, string(data), `"source":null`)
+	})
+
+	t.Run("success with non-serializable evidence", func(t *testing.T) {
+		evidence := make(chan int)
+		probe := probeFunc(func(context.Context, Requirement) (bool, any, error) {
+			return true, evidence, nil
+		})
+		result, err := Verify(t.Context(), c, probe)
+		require.NoError(t, err)
+		require.Len(t, result.Satisfied, 1)
+		require.Equal(t, evidence, result.Satisfied[0].Source)
+		_, err = json.Marshal(result)
+		var unsupported *json.UnsupportedTypeError
+		require.ErrorAs(t, err, &unsupported)
+	})
+
+	cancelled := probeFunc(func(context.Context, Requirement) (bool, any, error) {
 		t.Error("probe called after cancellation") // should not reach
-		return false, "", nil
+		return false, nil, nil
 	})
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	_, err := Verify(ctx, c, cancelled)
 	require.ErrorIs(t, err, context.Canceled)
-}
-
-func TestCatalogProbe(t *testing.T) {
-	provider, err := GetContract(&descriptor.Descriptor{Component: fixture(t, "cert-manager")})
-	require.NoError(t, err)
-	require.Zero(t, provider.Requires)
-	// Provider requirements are schema-validated, but matching uses only their provides.
-	provider.Requires.Features = []FeatureRequirement{{Capability: "example.org/not-in-catalog"}}
-	probe, err := NewCatalogProbe([]Provider{{
-		Ref:      "example.org/cert-manager:1.0.0",
-		Contract: provider,
-	}})
-	require.NoError(t, err)
-	for _, tc := range []struct {
-		name string
-		req  Requirement
-		want bool
-	}{
-		{"version intersection", Requirement{API, APIRequirement{Group: "cert-manager.io", Kind: "Certificate", Versions: []string{"v2", "v1"}}}, true},
-		{"wrong version", Requirement{API, APIRequirement{Group: "cert-manager.io", Kind: "Certificate", Versions: []string{"v2"}}}, false},
-		{"wrong group", Requirement{API, APIRequirement{Group: "other.io", Kind: "Certificate", Versions: []string{"v1"}}}, false},
-		{"wrong kind", Requirement{API, APIRequirement{Group: "cert-manager.io", Kind: "Secret", Versions: []string{"v1"}}}, false},
-		{"feature", Requirement{Feature, FeatureRequirement{Capability: "cert-manager.io/controller"}}, true},
-		{"provider requirements do not provide features", Requirement{Feature, FeatureRequirement{Capability: "example.org/not-in-catalog"}}, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			ok, source, err := probe.Satisfy(t.Context(), tc.req)
-			require.NoError(t, err)
-			require.Equal(t, tc.want, ok)
-			if tc.want {
-				require.Equal(t, "component:example.org/cert-manager:1.0.0", source)
-			}
-		})
-	}
 }
