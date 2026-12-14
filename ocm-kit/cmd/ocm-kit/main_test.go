@@ -72,17 +72,7 @@ func TestCommandLoadsPullSecretsFile(t *testing.T) {
 // component. Image resolution and template execution belong to package tests.
 func pushComponentWithTwoTemplates(t *testing.T) string {
 	t.Helper()
-	t.Setenv("OCM_CONFIG", filepath.Join(t.TempDir(), "absent.yaml"))
-	t.Setenv("DOCKER_CONFIG", t.TempDir())
-	server := testregistry.New(t).Start()
-	resolver, err := urlresolver.New(
-		urlresolver.WithBaseURL(strings.TrimPrefix(server.URL, "http://")+"/components"),
-		urlresolver.WithPlainHTTP(true),
-		urlresolver.WithBaseClient(server.AuthClient()),
-	)
-	require.NoError(t, err)
-	client, err := oci.NewRepository(oci.WithResolver(resolver), oci.WithTempDir(t.TempDir()))
-	require.NoError(t, err)
+	client, repoURL := newTestOCIRepository(t)
 	desc := &descriptor.Descriptor{
 		Meta: descriptor.Meta{Version: "v2"},
 		Component: descriptor.Component{
@@ -103,7 +93,24 @@ func pushComponentWithTwoTemplates(t *testing.T) string {
 		desc.Component.Resources = append(desc.Component.Resources, *resource)
 	}
 	require.NoError(t, client.AddComponentVersion(t.Context(), desc))
-	return server.URL + "/components//example.org/app:1.0.0"
+	return repoURL + "//example.org/app:1.0.0"
+}
+
+func newTestOCIRepository(t *testing.T) (*oci.Repository, string) {
+	t.Helper()
+	t.Setenv("OCM_CONFIG", filepath.Join(t.TempDir(), "absent.yaml"))
+	t.Setenv("DOCKER_CONFIG", t.TempDir())
+	server := testregistry.New(t).Start()
+	repoURL := server.URL + "/components"
+	resolver, err := urlresolver.New(
+		urlresolver.WithBaseURL(strings.TrimPrefix(repoURL, "http://")),
+		urlresolver.WithPlainHTTP(true),
+		urlresolver.WithBaseClient(server.AuthClient()),
+	)
+	require.NoError(t, err)
+	client, err := oci.NewRepository(oci.WithResolver(resolver), oci.WithTempDir(t.TempDir()))
+	require.NoError(t, err)
+	return client, repoURL
 }
 
 func executeCommand(t *testing.T, args ...string) (string, error) {

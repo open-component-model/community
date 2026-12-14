@@ -1,0 +1,30 @@
+name: example.org/contract-application
+version: 1.0.0
+provider:
+  name: example.org
+labels:
+  - name: ext.ocm.software/component-contract.requires
+    version: v1
+    signing: true
+    value:
+      apis:
+        - group: cert-manager.io
+          kind: Certificate
+          versions: [v1]
+        - group: cert-manager.io
+          kind: Issuer
+          versions: [v1]
+        - group: database.example.org
+          kind: PostgresCluster
+          versions: [v1]
+      features:
+        - capability: cert-manager.io/controller
+          hint: Provided by cert-manager.
+        - capability: database.example.org/postgresql
+          hint: Provided by the database provider.
+  - name: ext.ocm.software/component-contract.provides
+    version: v1
+    signing: true
+    value:
+      features:
+        - capability: example.org/application
