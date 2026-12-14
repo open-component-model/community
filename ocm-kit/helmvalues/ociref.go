@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 
 	descriptor "ocm.software/open-component-model/bindings/go/descriptor/runtime"
@@ -16,6 +17,15 @@ import (
 )
 
 const OCIImageMediaType = "application/vnd.oci.image.manifest.v1+json"
+
+// ociManifestMediaTypes are the media types of a LocalBlob that an OCI registry
+// serves as a manifest or index, so the blob is pullable by digest.
+var ociManifestMediaTypes = []string{
+	OCIImageMediaType,
+	"application/vnd.oci.image.index.v1+json",
+	"application/vnd.docker.distribution.manifest.v2+json",
+	"application/vnd.docker.distribution.manifest.list.v2+json",
+}
 
 var schemePattern = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9+.-]*://`)
 
@@ -87,12 +97,18 @@ func isLocalBlobTypeName(name string) bool {
 }
 
 // LocalBlobv2OCIReference implements the special case:
-// - Resource of type "ociArtifact" or "ociImage"
 // - Access of type "LocalBlob/v1":
-//   - with mediaType "application/vnd.oci.image.manifest.v1+json"
+//   - with an OCI or Docker image manifest or index (manifest list) mediaType
+//   - with a non-empty localReference
+//
+// The resource type is not considered: the mediaType alone tells whether a
+// registry serves the blob as an OCI artifact.
 //
 // Such a resource is created, when a local OCI Image is referenced as an input
-// using OCMv2. OCMv2 still allows to access such resources within OCI registries
+// using OCMv2, or when an OCI image is transferred by value without being
+// uploaded as an OCI artifact. Its referenceName is only a hint for a later
+// upload: nothing is stored under it, so it is not used here.
+// OCMv2 still allows to access such resources within OCI registries
 // over the reference component-descriptors/<componentName>@<localReference)
 // as described here https://ocm.software/docs/tutorials/working-with-oci/. If possible
 // this function generates such an OCI reference.
@@ -135,7 +151,7 @@ func LocalBlobv2OCIReference(res descriptor.Resource, repoBaseURL string, compon
 		}
 	}
 
-	if (lb != nil) && (res.Type == "ociArtifact" || res.Type == "ociImage" || res.Type == "helmChart") && (lb.MediaType == OCIImageMediaType) {
+	if lb != nil && lb.LocalReference != "" && slices.Contains(ociManifestMediaTypes, lb.MediaType) {
 		ref, err := joinRef(repoBaseURL, "component-descriptors", componentName)
 		if err != nil {
 			return "", false, fmt.Errorf("join reference: %w", err)
@@ -155,16 +171,17 @@ func LocalBlobv2OCIReference(res descriptor.Resource, repoBaseURL string, compon
 // A resource's access is either an OCIImage, which carries an absolute image
 // reference directly, or a LocalBlob for component-local content. A LocalBlob
 // resolves via its optional GlobalAccess (an absolute OCIImage or OCIImageLayer
-// reference) or, failing that, its ReferenceName — a repository-relative path
-// carrying no registry host.
+// reference). Its ReferenceName is not used: it is an upload hint, not a place
+// the blob is stored at. See LocalBlobv2OCIReference for a LocalBlob holding an
+// OCI image.
 //
 // The access may be a concrete typed value or, when read back from a repository,
 // an un-decoded *runtime.Raw; both forms are handled.
 //
 // repoBaseURL is the "<host>/<namespace>" the repository was opened with (e.g.
-// "127.0.0.1:5000/my-components"). A host-less ReferenceName is prefixed with it
-// to form a full absolute reference; references that already carry a registry
-// host are returned unchanged.
+// "127.0.0.1:5000/my-components"). A host-less GlobalAccess reference is prefixed
+// with it to form a full absolute reference; references that already carry a
+// registry host are returned unchanged.
 func ResourceOCIReference(res descriptor.Resource, repoBaseURL string) (ref string, ok bool, err error) {
 	switch a := res.Access.(type) {
 	case *ociaccessv1.OCIImage:
@@ -213,6 +230,9 @@ func ResourceOCIReference(res descriptor.Resource, repoBaseURL string) (ref stri
 	default:
 		return "", false, nil
 	}
+	if !ok {
+		return "", false, nil
+	}
 
 	imageReference, err := ParseOCIRef(ref)
 	if err != nil {
@@ -226,12 +246,10 @@ func ResourceOCIReference(res descriptor.Resource, repoBaseURL string) (ref stri
 
 // localBlobReference resolves a component-local LocalBlob to an absolute OCI
 // reference. Resolution comes from the blob's optional GlobalAccess (an OCIImage
-// or OCIImageLayer carrying an absolute, digest-pinned reference); failing that,
-// a static ReferenceName is used. A ReferenceName is a repository-relative path
-// with no registry host, so it is reconstructed into a full absolute reference
-// by prefixing repoBaseURL (the repository the CLI opened). A LocalBlob with
-// neither GlobalAccess nor ReferenceName is local-only and has no absolute
-// reference, so ok=false, err=nil is returned.
+// or OCIImageLayer carrying an absolute, digest-pinned reference). A LocalBlob
+// without GlobalAccess is local-only and has no absolute reference, so ok=false,
+// err=nil is returned. ReferenceName is ignored on purpose: it names where a
+// later transfer may upload the blob, not where it is stored.
 func localBlobReference(lb *v2.LocalBlob, repoBaseURL string) (ref string, ok bool, err error) {
 	if lb == nil {
 		return "", false, nil
@@ -257,12 +275,6 @@ func localBlobReference(lb *v2.LocalBlob, repoBaseURL string) (ref string, ok bo
 				return absoluteReference(layer.Reference, repoBaseURL), true, nil
 			}
 		}
-	}
-	// ReferenceName is a static, repository-relative OCI name (optionally :tag)
-	// the blob is exposed under. It has no registry host, so reconstruct the full
-	// reference from the repository base URL the CLI already holds.
-	if lb.ReferenceName != "" {
-		return absoluteReference(lb.ReferenceName, repoBaseURL), true, nil
 	}
 	// Local-only blob: no absolute reference exists in the descriptor.
 	return "", false, nil

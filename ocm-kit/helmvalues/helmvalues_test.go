@@ -474,13 +474,16 @@ func TestGetRenderingInput(t *testing.T) {
 		Name:   "app",
 		Access: &ociaccessv1.OCIImage{ImageReference: "ghcr.io/acme/app:v1"},
 	}
-	// A relative (LocalBlob) resource with only a host-less ReferenceName must be
-	// reconstructed into a host-qualified reference using the repo base URL.
+	// An image transferred by value is stored with the component version. Its
+	// ReferenceName must not be used, even if it starts with a host-like segment.
 	relRes := descriptor.Resource{
-		Name: "rel",
+		Name: "rel", Version: "1.31.6",
+		Type: "ociImage",
 		Access: &v2.LocalBlob{
-			Type:          runtime.NewVersionedType(v2.LocalBlobAccessType, v2.LocalBlobAccessTypeVersion),
-			ReferenceName: "example/frontend:v0.2.0",
+			Type:           runtime.NewVersionedType(v2.LocalBlobAccessType, v2.LocalBlobAccessTypeVersion),
+			LocalReference: "sha256:" + testDigest,
+			MediaType:      "application/vnd.oci.image.index.v1+json",
+			ReferenceName:  "example.com/nginx:1.31.6",
 		},
 	}
 	// A non-OCI resource must be skipped.
@@ -507,12 +510,17 @@ func TestGetRenderingInput(t *testing.T) {
 	if got != want {
 		t.Errorf("OCIResources[app] = %#v, want %#v", got, want)
 	}
-	// The relative resource is now host-qualified via the base URL.
+	// The by-value image resolves to the component version's OCI repository.
 	gotRel, ok := input.OCIResources["rel"]
 	if !ok {
 		t.Fatalf("OCIResources missing key %q", "rel")
 	}
-	wantRel := ImageReference{Host: "127.0.0.1:5000", Repository: "my-components/example/frontend", Tag: "v0.2.0"}
+	wantRel := ImageReference{
+		Host:       "127.0.0.1:5000",
+		Repository: "my-components/component-descriptors/acme.org/app",
+		Tag:        "1.31.6",
+		Digest:     "sha256:" + testDigest,
+	}
 	if gotRel != wantRel {
 		t.Errorf("OCIResources[rel] = %#v, want %#v", gotRel, wantRel)
 	}
@@ -557,11 +565,13 @@ func TestGetRenderingInput_CTFPlaceholderHost(t *testing.T) {
 		Access: &ociaccessv1.OCIImage{ImageReference: "ghcr.io/acme/app:v1"},
 	}
 	refNameRes := descriptor.Resource{
-		Name:   "refname",
-		Digest: getTestDigestDescriptor(),
+		Name: "refname", Version: "1.31.6",
+		Type: "ociImage",
 		Access: &v2.LocalBlob{
-			Type:          runtime.NewVersionedType(v2.LocalBlobAccessType, v2.LocalBlobAccessTypeVersion),
-			ReferenceName: "example/frontend:v0.2.0",
+			Type:           runtime.NewVersionedType(v2.LocalBlobAccessType, v2.LocalBlobAccessTypeVersion),
+			LocalReference: "sha256:" + testDigest,
+			MediaType:      "application/vnd.oci.image.index.v1+json",
+			ReferenceName:  "cgr.dev/example.com/nginx:1.31.6",
 		},
 	}
 	embeddedRes := descriptor.Resource{
@@ -581,8 +591,8 @@ func TestGetRenderingInput_CTFPlaceholderHost(t *testing.T) {
 		"abs": {Host: "ghcr.io", Repository: "acme/app", Tag: "v1"},
 		"refname": {
 			Host:       "REGISTRY",
-			Repository: "example/frontend",
-			Tag:        "v0.2.0",
+			Repository: "component-descriptors/acme.org/app",
+			Tag:        "1.31.6",
 			Digest:     "sha256:" + testDigest,
 		},
 		"embedded": {
