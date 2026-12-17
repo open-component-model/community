@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/oras-project/oras-go/v3/registry/remote/properties"
 	descriptor "ocm.software/open-component-model/bindings/go/descriptor/runtime"
 	v2 "ocm.software/open-component-model/bindings/go/descriptor/v2"
 	"ocm.software/open-component-model/bindings/go/oci/looseref"
@@ -96,36 +97,16 @@ func isLocalBlobTypeName(name string) bool {
 	}
 }
 
-// LocalBlobv2OCIReference implements the special case:
-// - Access of type "LocalBlob/v1":
-//   - with an OCI or Docker image manifest or index (manifest list) mediaType
-//   - with a non-empty localReference
+// LocalBlobv2OCIReference builds a digest-pinned reference for a local OCI
+// or Docker manifest or index. It returns ok=false for other media types
+// and for blobs without a localReference, regardless of the resource type.
 //
-// The resource type is not considered: the mediaType alone tells whether a
-// registry serves the blob as an OCI artifact.
+// The digest selects the image under component-descriptors/<componentName>.
+// A valid resource version is retained as an optional tag for templates,
+// but the registry need not serve the image under that tag. ReferenceName
+// is an upload hint and does not determine the repository path.
 //
-// Such a resource is created, when a local OCI Image is referenced as an input
-// using OCMv2, or when an OCI image is transferred by value without being
-// uploaded as an OCI artifact. Its referenceName is only a hint for a later
-// upload: nothing is stored under it, so it is not used here.
-// OCMv2 still allows to access such resources within OCI registries
-// over the reference component-descriptors/<componentName>@<localReference)
-// as described here https://ocm.software/docs/tutorials/working-with-oci/. If possible
-// this function generates such an OCI reference.
-//
-// Note: This access method works even if the image resource have a Reference (the
-// case if it originated from an external OCI registry in the first place) or if
-// GlobalAccess is configured. Thus LocalBlobv2OCIReference will return the reference
-// as described above in such cases. To avoid this try first to dereference using
-// ResourceOCIReference before calling this function.
-//
-// Because it does not have an explicit
-// host configured, repoBaseURL is the "<host>/<namespace>" the repository was opened with (e.g.
-// "127.0.0.1:5000/my-components").
-//
-// The returned ref(erence) is only valid, if ok is true and no error occurred.
-// Ok is false, if all operations work as expected, but the given (res)ource does not
-// fullfill above requirements.
+// Call [ResourceOCIReference] first to give GlobalAccess precedence.
 func LocalBlobv2OCIReference(res descriptor.Resource, repoBaseURL string, componentName string) (ref string, ok bool, err error) {
 	var lb *v2.LocalBlob
 	switch a := res.Access.(type) {
@@ -157,7 +138,11 @@ func LocalBlobv2OCIReference(res descriptor.Resource, repoBaseURL string, compon
 			return "", false, fmt.Errorf("join reference: %w", err)
 		}
 
-		return fmt.Sprintf("%s:%s@%s", ref, res.Version, lb.LocalReference), true, nil
+		tag := properties.Reference{Tag: res.Version}
+		if tag.ValidateTag() == nil {
+			ref += ":" + res.Version
+		}
+		return ref + "@" + lb.LocalReference, true, nil
 	}
 
 	return "", false, nil

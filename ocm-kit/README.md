@@ -136,7 +136,7 @@ ocm-kit ./ctf-example-app.tgz
   lists the contained `<name>:<version>` entries.
 - Absolute image references (`ociArtifact` access) render unchanged. A CTF has no
   registry host, so component-local images render with the placeholder host
-  `REGISTRY` (for example `REGISTRY/component-descriptors/<component>:<version>@<digest>`).
+  `REGISTRY` (for example `REGISTRY/component-descriptors/<component>:<resource-version>@<digest>`).
   The placeholder is not a valid registry host on purpose: values rendered from a
   CTF are for checking the template, not for deploying.
 - `-r`, `-f` and `-p` work exactly as for registry references.
@@ -350,23 +350,37 @@ registry host, so `BaseURL` uses the `REGISTRY` placeholder.
 When rendering templates, the following data is available via the context:
 
 ### `.OCIResources`
-A map of all oci resources in the component by resource name. Only resources with an OCI-based access method are listed:
+A map of OCI references keyed by resource name. External OCI images and
+local blobs with a usable OCI `globalAccess` use the supplied reference.
 
 Each resource is automatically parsed into an object with:
 - `.Host` - The registry host
 - `.Repository` - The repository path
-- `.Tag` - The image tag
+- `.Tag` - The optional image tag
 - `.Digest` - The image digest
 
-Resources without an OCI-based access method are not included in this map.
+For a local OCI or Docker manifest or index without `globalAccess`, the image
+lives under `<base>/component-descriptors/<component>`. Its `localReference`
+digest selects the image. The component tag points to the component index,
+which can contain several images. The resource version is included as a tag
+only when it is a valid OCI tag. For example, `1.0.1+build.5` yields a
+digest-only reference.
 
-Access example (field and map names are case-sensitive, and rendering uses
-`missingkey=error`, so the casing below must be matched exactly):
+Use the full reference when the chart accepts one, or pass the digest in
+the chart's digest field. A repository and tag alone cannot reliably pull
+an embedded image.
+
 ```yaml
-{{- $image := index .OCIResources "my-image" }}
-repository: {{ $image.Host }}/{{ $image.Repository }}
-tag: {{ $image.Tag }}
+image: {{ .OCIResources.frontend }}
 ```
+
+**Compatibility with v0.6.0:** `referenceName` is an upload hint. It no longer
+creates a registry path. Local blobs without usable OCI access, such as a
+plain chart archive with only a `referenceName`, are omitted. Templates that
+use these entries must switch to an OCI artifact or an explicit OCI access.
+Direct lookups of missing keys fail (`missingkey=error`). For names with
+hyphens, check the result of `index` before using it. A missing entry can
+otherwise render an empty image value.
 
 ### `.PullSecrets`
 A map of registries to secret-names. Use the `pullSecretFor` template function

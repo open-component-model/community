@@ -494,7 +494,20 @@ func TestGetRenderingInput(t *testing.T) {
 			MediaType:      OCIImageMediaType,
 		},
 	}
-	desc := mkDescriptor("acme.org/app", "1.0.0", external, copied, embedded, resWithLabel("values"))
+	build := descriptor.Resource{
+		Name: "build", Version: "1.0.1+build.5", Type: "ociImage",
+		Access: embedded.Access,
+	}
+	archive := descriptor.Resource{
+		Name: "archive", Version: "1.0.0", Type: "helmChart",
+		Access: &v2.LocalBlob{
+			Type:           runtime.NewVersionedType(v2.LocalBlobAccessType, v2.LocalBlobAccessTypeVersion),
+			LocalReference: "sha256:" + testDigest,
+			MediaType:      "application/tar",
+			ReferenceName:  "example/chart:1.0.0",
+		},
+	}
+	desc := mkDescriptor("acme.org/app", "1.0.0", external, copied, embedded, build, archive, resWithLabel("values"))
 
 	tests := []struct {
 		name    string
@@ -514,6 +527,10 @@ func TestGetRenderingInput(t *testing.T) {
 					Host: "127.0.0.1:5000", Repository: "my-components/component-descriptors/acme.org/app",
 					Tag: "1.0.1", Digest: manifestDigest,
 				},
+				"build": {
+					Host: "127.0.0.1:5000", Repository: "my-components/component-descriptors/acme.org/app",
+					Digest: manifestDigest,
+				},
 			},
 		},
 		{
@@ -528,6 +545,10 @@ func TestGetRenderingInput(t *testing.T) {
 				"embedded": {
 					Host: "REGISTRY", Repository: "component-descriptors/acme.org/app",
 					Tag: "1.0.1", Digest: manifestDigest,
+				},
+				"build": {
+					Host: "REGISTRY", Repository: "component-descriptors/acme.org/app",
+					Digest: manifestDigest,
 				},
 			},
 		},
