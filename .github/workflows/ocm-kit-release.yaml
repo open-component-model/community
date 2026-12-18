@@ -3,20 +3,23 @@ on:
   push:
     tags:
       - 'ocm-kit/v*'
-permissions:
-  contents: write
+permissions: {}
 jobs:
   release:
     name: Build and publish release
     runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the GitHub release and upload its assets
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
+      # No cache: release binaries are built from a clean module download.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: ocm-kit/go.mod
-          cache-dependency-path: ocm-kit/go.sum
+          cache: false
       - name: Build release artifacts
         working-directory: ocm-kit
         env:
@@ -60,6 +63,8 @@ jobs:
       IMAGE: ghcr.io/open-component-model/community/ocm-kit
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
