@@ -10,7 +10,7 @@ require (
 	github.com/oras-project/oras-go/v3 v3.1.0
 	github.com/spf13/cobra v1.10.2
 	github.com/stretchr/testify v1.12.1
-	ocm.software/open-component-model/bindings/go v0.26.0
+	ocm.software/open-component-model/bindings/go v0.27.0
 	sigs.k8s.io/yaml v1.6.0
 )
 
