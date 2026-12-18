@@ -467,131 +467,101 @@ func TestGetHelmValuesTemplate(t *testing.T) {
 	}
 }
 
-// TestGetRenderingInput verifies OCI resources are parsed into OCIResources and
-// the component is attached.
 func TestGetRenderingInput(t *testing.T) {
-	ociRes := descriptor.Resource{
-		Name:   "app",
+	const (
+		indexDigest    = "sha256:" + testDigest
+		manifestDigest = "sha256:0e54ff336823b4f59c54d4b9965d7c53d3cf15c230d0f5e5924d9ee328e9bc77"
+	)
+	external := descriptor.Resource{
+		Name:   "external",
 		Access: &ociaccessv1.OCIImage{ImageReference: "ghcr.io/acme/app:v1"},
 	}
-	// A relative (LocalBlob) resource with only a host-less ReferenceName must be
-	// reconstructed into a host-qualified reference using the repo base URL.
-	relRes := descriptor.Resource{
-		Name: "rel",
-		Access: &v2.LocalBlob{
-			Type:          runtime.NewVersionedType(v2.LocalBlobAccessType, v2.LocalBlobAccessTypeVersion),
-			ReferenceName: "example/frontend:v0.2.0",
-		},
-	}
-	// A non-OCI resource must be skipped.
-	plainRes := resWithLabel("values")
-
-	desc := mkDescriptor("acme.org/app", "1.0.0", ociRes, relRes, plainRes)
-
-	const repoBaseURL = "127.0.0.1:5000/my-components"
-	input, err := GetRenderingInput(desc, repoBaseURL)
-	if err != nil {
-		t.Fatalf("GetRenderingInput() error = %v", err)
-	}
-	if input.Component != &desc.Component {
-		t.Errorf("Component = %p, want %p", input.Component, &desc.Component)
-	}
-	if len(input.OCIResources) != 2 {
-		t.Fatalf("len(OCIResources) = %d, want 2", len(input.OCIResources))
-	}
-	got, ok := input.OCIResources["app"]
-	if !ok {
-		t.Fatalf("OCIResources missing key %q", "app")
-	}
-	want := ImageReference{Host: "ghcr.io", Repository: "acme/app", Tag: "v1"}
-	if got != want {
-		t.Errorf("OCIResources[app] = %#v, want %#v", got, want)
-	}
-	// The relative resource is now host-qualified via the base URL.
-	gotRel, ok := input.OCIResources["rel"]
-	if !ok {
-		t.Fatalf("OCIResources missing key %q", "rel")
-	}
-	wantRel := ImageReference{Host: "127.0.0.1:5000", Repository: "my-components/example/frontend", Tag: "v0.2.0"}
-	if gotRel != wantRel {
-		t.Errorf("OCIResources[rel] = %#v, want %#v", gotRel, wantRel)
-	}
-}
-
-// Test if a LocalBlob (which is an OCI image) without a ReferenceName,
-// can be resolved as described here: https://ocm.software/docs/tutorials/working-with-oci/
-func TestGetRenderingInput_NativeOCIAccess(t *testing.T) {
-	res := descriptor.Resource{
-		Name: "image", Version: "1.0.1",
-		Type: "ociArtifact",
-		Access: &v2.LocalBlob{
-			LocalReference: "sha256:0e54ff336823b4f59c54d4b9965d7c53d3cf15c230d0f5e5924d9ee328e9bc77",
-			MediaType:      "application/vnd.oci.image.manifest.v1+json",
-			Type:           runtime.NewVersionedType(v2.LocalBlobAccessType, v2.LocalBlobAccessTypeVersion),
-		},
-	}
-
-	desc := mkDescriptor("acme.org/app", "1.0.0", res)
-
-	const repoBaseURL = "127.0.0.1:5000/my-components"
-	input, err := GetRenderingInput(desc, repoBaseURL)
-
-	if assert.NoError(t, err) {
-		assert.Equal(t, map[string]ImageReference{
-			"image": {
-				Host:       "127.0.0.1:5000",
-				Repository: "my-components/component-descriptors/acme.org/app",
-				Tag:        "1.0.1",
-				Digest:     "sha256:0e54ff336823b4f59c54d4b9965d7c53d3cf15c230d0f5e5924d9ee328e9bc77",
-			},
-		}, input.OCIResources)
-	}
-}
-
-// TestGetRenderingInput_CTFPlaceholderHost verifies that with the CTF
-// placeholder as base URL, component-local images get the placeholder host
-// while absolute image references stay unchanged.
-func TestGetRenderingInput_CTFPlaceholderHost(t *testing.T) {
-	absRes := descriptor.Resource{
-		Name:   "abs",
-		Access: &ociaccessv1.OCIImage{ImageReference: "ghcr.io/acme/app:v1"},
-	}
-	refNameRes := descriptor.Resource{
-		Name:   "refname",
-		Digest: getTestDigestDescriptor(),
-		Access: &v2.LocalBlob{
-			Type:          runtime.NewVersionedType(v2.LocalBlobAccessType, v2.LocalBlobAccessTypeVersion),
-			ReferenceName: "example/frontend:v0.2.0",
-		},
-	}
-	embeddedRes := descriptor.Resource{
-		Name: "embedded", Version: "1.0.1",
-		Type: "ociImage",
+	// A copied image's referenceName is an upload hint, even when it looks like a registry path.
+	copied := descriptor.Resource{
+		Name: "copied", Version: "1.31.6", Type: "ociImage",
 		Access: &v2.LocalBlob{
 			Type:           runtime.NewVersionedType(v2.LocalBlobAccessType, v2.LocalBlobAccessTypeVersion),
-			LocalReference: "sha256:" + testDigest,
+			LocalReference: indexDigest,
+			MediaType:      "application/vnd.oci.image.index.v1+json",
+			ReferenceName:  "cgr.dev/example.com/nginx:1.31.6",
+		},
+	}
+	embedded := descriptor.Resource{
+		Name: "embedded", Version: "1.0.1", Type: "ociArtifact",
+		Access: &v2.LocalBlob{
+			Type:           runtime.NewVersionedType(v2.LocalBlobAccessType, v2.LocalBlobAccessTypeVersion),
+			LocalReference: manifestDigest,
 			MediaType:      OCIImageMediaType,
 		},
 	}
-	desc := mkDescriptor("acme.org/app", "1.0.0", absRes, refNameRes, embeddedRes)
+	build := descriptor.Resource{
+		Name: "build", Version: "1.0.1+build.5", Type: "ociImage",
+		Access: embedded.Access,
+	}
+	archive := descriptor.Resource{
+		Name: "archive", Version: "1.0.0", Type: "helmChart",
+		Access: &v2.LocalBlob{
+			Type:           runtime.NewVersionedType(v2.LocalBlobAccessType, v2.LocalBlobAccessTypeVersion),
+			LocalReference: "sha256:" + testDigest,
+			MediaType:      "application/tar",
+			ReferenceName:  "example/chart:1.0.0",
+		},
+	}
+	desc := mkDescriptor("acme.org/app", "1.0.0", external, copied, embedded, build, archive, resWithLabel("values"))
 
-	input, err := GetRenderingInput(desc, compver.CTFPlaceholderHost)
-	require.NoError(t, err)
-	require.Equal(t, map[string]ImageReference{
-		"abs": {Host: "ghcr.io", Repository: "acme/app", Tag: "v1"},
-		"refname": {
-			Host:       "REGISTRY",
-			Repository: "example/frontend",
-			Tag:        "v0.2.0",
-			Digest:     "sha256:" + testDigest,
+	tests := []struct {
+		name    string
+		baseURL string
+		want    map[string]ImageReference
+	}{
+		{
+			name:    "registry resolves local images under the component repository",
+			baseURL: "127.0.0.1:5000/my-components",
+			want: map[string]ImageReference{
+				"external": {Host: "ghcr.io", Repository: "acme/app", Tag: "v1"},
+				"copied": {
+					Host: "127.0.0.1:5000", Repository: "my-components/component-descriptors/acme.org/app",
+					Tag: "1.31.6", Digest: indexDigest,
+				},
+				"embedded": {
+					Host: "127.0.0.1:5000", Repository: "my-components/component-descriptors/acme.org/app",
+					Tag: "1.0.1", Digest: manifestDigest,
+				},
+				"build": {
+					Host: "127.0.0.1:5000", Repository: "my-components/component-descriptors/acme.org/app",
+					Digest: manifestDigest,
+				},
+			},
 		},
-		"embedded": {
-			Host:       "REGISTRY",
-			Repository: "component-descriptors/acme.org/app",
-			Tag:        "1.0.1",
-			Digest:     "sha256:" + testDigest,
+		{
+			name:    "CTF uses the REGISTRY placeholder for local images",
+			baseURL: compver.CTFPlaceholderHost,
+			want: map[string]ImageReference{
+				"external": {Host: "ghcr.io", Repository: "acme/app", Tag: "v1"},
+				"copied": {
+					Host: "REGISTRY", Repository: "component-descriptors/acme.org/app",
+					Tag: "1.31.6", Digest: indexDigest,
+				},
+				"embedded": {
+					Host: "REGISTRY", Repository: "component-descriptors/acme.org/app",
+					Tag: "1.0.1", Digest: manifestDigest,
+				},
+				"build": {
+					Host: "REGISTRY", Repository: "component-descriptors/acme.org/app",
+					Digest: manifestDigest,
+				},
+			},
 		},
-	}, input.OCIResources)
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			input, err := GetRenderingInput(desc, tt.baseURL)
+			require.NoError(t, err)
+			assert.Same(t, &desc.Component, input.Component)
+			assert.Equal(t, tt.want, input.OCIResources)
+		})
+	}
 }
 
 func TestRenderWithAdditionalConfig(t *testing.T) {

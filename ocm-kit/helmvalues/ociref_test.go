@@ -214,12 +214,12 @@ func TestResourceOCIReference_LocalBlobRuntimeForm(t *testing.T) {
 }
 
 // TestResourceOCIReference_LocalBlobLocalOnly covers a component-local blob with
-// neither GlobalAccess nor ReferenceName. It has no absolute OCI reference, so
+// no GlobalAccess. It has no absolute OCI reference, so
 // ResourceOCIReference returns ok=false, err=nil — letting callers enumerate
 // resources without a spurious error.
 func TestResourceOCIReference_LocalBlobLocalOnly(t *testing.T) {
 	// Concrete form. A non-empty base URL must not conjure a reference: with
-	// neither GlobalAccess nor ReferenceName there is no repository path to build.
+	// no GlobalAccess there is no repository path to build.
 	_, ok, err := ResourceOCIReference(descriptor.Resource{
 		Access: &v2.LocalBlob{
 			Type:           runtime.NewVersionedType(v2.LocalBlobAccessType, v2.LocalBlobAccessTypeVersion),
@@ -240,190 +240,114 @@ func TestResourceOCIReference_LocalBlobLocalOnly(t *testing.T) {
 	require.False(t, ok)
 }
 
-// TestResourceOCIReference_LocalBlobReferenceName covers the relative-access
-// case: a LocalBlob with no GlobalAccess but a host-less ReferenceName. The
-// ReferenceName is a bare repository path (no registry host), so it is
-// reconstructed into a FULL absolute reference by prefixing the repository base
-// URL derived from the component-version reference.
-func TestResourceOCIReference_LocalBlobReferenceName(t *testing.T) {
-	res := descriptor.Resource{
-		Access: &v2.LocalBlob{
-			Type:          runtime.NewVersionedType(v2.LocalBlobAccessType, v2.LocalBlobAccessTypeVersion),
-			ReferenceName: "example/frontend:v0.2.0",
-		},
+// TestResourceOCIReference_LocalBlobReferenceNameIgnored ensures a ReferenceName
+// is not resolved as a registry path: it is an upload hint, nothing is stored
+// under it. This holds for a host-less name and for one whose first segment
+// looks like a registry host.
+func TestResourceOCIReference_LocalBlobReferenceNameIgnored(t *testing.T) {
+	for _, referenceName := range []string{"example/frontend:v0.2.0", "example.com/nginx:1.31.6"} {
+		t.Run(referenceName, func(t *testing.T) {
+			ref, ok, err := ResourceOCIReference(descriptor.Resource{
+				Digest: getTestDigestDescriptor(),
+				Access: &v2.LocalBlob{
+					Type:           runtime.NewVersionedType(v2.LocalBlobAccessType, v2.LocalBlobAccessTypeVersion),
+					LocalReference: "sha256:" + testDigest,
+					MediaType:      OCIImageMediaType,
+					ReferenceName:  referenceName,
+				},
+			}, "127.0.0.1:5000/my-components")
+			require.NoError(t, err)
+			require.False(t, ok)
+			require.Empty(t, ref)
+		})
 	}
-	ref, ok, err := ResourceOCIReference(res, "127.0.0.1:5000/my-components")
-	require.NoError(t, err)
-	require.True(t, ok)
-	require.Equal(t, "127.0.0.1:5000/my-components/example/frontend:v0.2.0", ref)
 }
 
-// TestResourceOCIReference_LocalBlobReferenceNameAlreadyAbsolute ensures a
-// ReferenceName that already carries a registry host is NOT double-prefixed.
-func TestResourceOCIReference_LocalBlobReferenceNameAlreadyAbsolute(t *testing.T) {
-	res := descriptor.Resource{
-		Access: &v2.LocalBlob{
-			Type:          runtime.NewVersionedType(v2.LocalBlobAccessType, v2.LocalBlobAccessTypeVersion),
-			ReferenceName: "ghcr.io/acme/app:v1",
-		},
-	}
-	ref, ok, err := ResourceOCIReference(res, "127.0.0.1:5000/my-components")
-	require.NoError(t, err)
-	require.True(t, ok)
-	require.Equal(t, "ghcr.io/acme/app:v1", ref)
-}
-
-// TestResourceOCIReference_LocalBlobReferenceNameAlreadyAbsolute ensures processing of digest information.
-func TestResourceOCIReference_LocalBlobReferenceNameDigest(t *testing.T) {
-	res := descriptor.Resource{
-		Digest: getTestDigestDescriptor(),
-		Access: &v2.LocalBlob{
-			Type:          runtime.NewVersionedType(v2.LocalBlobAccessType, v2.LocalBlobAccessTypeVersion),
-			ReferenceName: "example/frontend:v0.2.0",
-		},
-	}
-	ref, ok, err := ResourceOCIReference(res, "127.0.0.1:5000/my-components")
-	require.NoError(t, err)
-	require.True(t, ok)
-	require.Equal(t, "127.0.0.1:5000/my-components/example/frontend:v0.2.0@sha256:"+testDigest, ref)
-}
-
-// TestLocalBlobv2OCIReference ensures that LocalBlobv2OCIReference returns
-// references like "oci://<repoBaseUrl>/component-descriptors/<componentName>:<resourceVersion>@<localReference>"
-// only for LocalBlobs, which have the mediaType application/vnd.oci.image.manifest.v1+json
-// and resource type "ociArtifact" or "ociImage". (See https://ocm.software/docs/tutorials/working-with-oci/)
 func TestLocalBlobv2OCIReference(t *testing.T) {
-	data, err := json.Marshal(v2.LocalBlob{
-		Type:           runtime.NewVersionedType(v2.LocalBlobAccessType, v2.LocalBlobAccessTypeVersion),
-		LocalReference: "sha256:83f4282d88d92266a8517330477ac6cc8e1cf7724d569087bab5367df3b083d6",
-		MediaType:      OCIImageMediaType,
-	})
+	const (
+		localRef     = "sha256:" + testDigest
+		componentRef = "oci://localhost:1234/components/component-descriptors/example.org/component:7@" + localRef
+	)
+	blobType := runtime.NewVersionedType(v2.LocalBlobAccessType, v2.LocalBlobAccessTypeVersion)
+	manifest := &v2.LocalBlob{Type: blobType, MediaType: OCIImageMediaType, LocalReference: localRef}
+	data, err := json.Marshal(manifest)
 	require.NoError(t, err)
-
-	successfulCall := func(t assert.TestingT, err error, ok bool, reference string) {
-		assert.NoError(t, err)
-		assert.True(t, ok)
-		assert.Equal(t, "oci://localhost:1234/components/component-descriptors/example.org/component:7@sha256:83f4282d88d92266a8517330477ac6cc8e1cf7724d569087bab5367df3b083d6", reference)
-	}
-
-	noErrorInvalidType := func(t assert.TestingT, err error, ok bool, reference string) {
-		assert.NoError(t, err)
-		assert.False(t, ok)
-	}
 
 	tests := []struct {
-		Name         string
-		Resource     descriptor.Resource
-		CheckResults func(t assert.TestingT, err error, ok bool, reference string) // required
+		name         string
+		resourceType string
+		access       runtime.Typed
+		wantRef      string
 	}{
 		{
-			Name: "v2.LocalBlob access with supported mediaType and type",
-			Resource: descriptor.Resource{
-				Access: &v2.LocalBlob{
-					Type:           runtime.NewVersionedType(v2.LocalBlobAccessType, v2.LocalBlobAccessTypeVersion),
-					LocalReference: "sha256:83f4282d88d92266a8517330477ac6cc8e1cf7724d569087bab5367df3b083d6",
-					MediaType:      OCIImageMediaType,
-				},
-				Type: "ociImage",
-				ElementMeta: descriptor.ElementMeta{
-					ObjectMeta: descriptor.ObjectMeta{
-						Version: "7",
-					},
-				},
-			},
-			CheckResults: successfulCall,
+			name: "OCI manifest", resourceType: "ociImage",
+			access:  manifest,
+			wantRef: componentRef,
 		},
 		{
-			Name: "descriptor.LocalBlob access with supported mediaType and type",
-			Resource: descriptor.Resource{
-				Access: &descriptor.LocalBlob{
-					Type:           runtime.NewVersionedType(v2.LocalBlobAccessType, v2.LocalBlobAccessTypeVersion),
-					LocalReference: "sha256:83f4282d88d92266a8517330477ac6cc8e1cf7724d569087bab5367df3b083d6",
-					MediaType:      OCIImageMediaType,
-				},
-				Type: "ociImage",
-				ElementMeta: descriptor.ElementMeta{
-					ObjectMeta: descriptor.ObjectMeta{
-						Version: "7",
-					},
-				},
+			name: "OCI index ignores the original image name", resourceType: "ociImage",
+			access: &v2.LocalBlob{
+				Type: blobType, LocalReference: localRef,
+				MediaType:     "application/vnd.oci.image.index.v1+json",
+				ReferenceName: "example.com/nginx:1.31.6",
 			},
-			CheckResults: successfulCall,
+			wantRef: componentRef,
 		},
 		{
-			Name: "runtime.Raw access with supported mediaType and type",
-			Resource: descriptor.Resource{
-				Access: &runtime.Raw{
-					Data:    data,
-					Name:    v2.LocalBlobAccessType,
-					Version: v2.LocalBlobAccessTypeVersion,
-				},
-				Type: "ociArtifact",
-				ElementMeta: descriptor.ElementMeta{
-					ObjectMeta: descriptor.ObjectMeta{
-						Version: "7",
-					},
-				},
+			name: "Docker manifest", resourceType: "ociImage",
+			access: &v2.LocalBlob{
+				Type: blobType, LocalReference: localRef,
+				MediaType: "application/vnd.docker.distribution.manifest.v2+json",
 			},
-			CheckResults: successfulCall,
+			wantRef: componentRef,
 		},
 		{
-			Name: "v2.LocalBlob access with unsupported mediaType and supported type",
-			Resource: descriptor.Resource{
-				Access: &v2.LocalBlob{
-					Type:           runtime.NewVersionedType(v2.LocalBlobAccessType, v2.LocalBlobAccessTypeVersion),
-					LocalReference: "sha256:83f4282d88d92266a8517330477ac6cc8e1cf7724d569087bab5367df3b083d6",
-					MediaType:      "application/text",
-				},
-				Type: "ociImage",
-				ElementMeta: descriptor.ElementMeta{
-					ObjectMeta: descriptor.ObjectMeta{
-						Version: "7",
-					},
-				},
+			name: "Docker manifest list", resourceType: "ociImage",
+			access: &v2.LocalBlob{
+				Type: blobType, LocalReference: localRef,
+				MediaType: "application/vnd.docker.distribution.manifest.list.v2+json",
 			},
-			CheckResults: noErrorInvalidType,
+			wantRef: componentRef,
 		},
 		{
-			Name: "v2.LocalBlob access with supported mediaType and unsupported type",
-			Resource: descriptor.Resource{
-				Access: &v2.LocalBlob{
-					Type:           runtime.NewVersionedType(v2.LocalBlobAccessType, v2.LocalBlobAccessTypeVersion),
-					LocalReference: "sha256:83f4282d88d92266a8517330477ac6cc8e1cf7724d569087bab5367df3b083d6",
-					MediaType:      OCIImageMediaType,
-				},
-				Type: "picture",
-				ElementMeta: descriptor.ElementMeta{
-					ObjectMeta: descriptor.ObjectMeta{
-						Version: "7",
-					},
-				},
-			},
-			CheckResults: noErrorInvalidType,
+			name: "OCI manifest with a custom resource type", resourceType: "acme.org/runtime-image",
+			access:  manifest,
+			wantRef: componentRef,
 		},
 		{
-			Name: "v2.LocalBlob with helmChart type",
-			Resource: descriptor.Resource{
-				Access: &v2.LocalBlob{
-					Type:           runtime.NewVersionedType(v2.LocalBlobAccessType, v2.LocalBlobAccessTypeVersion),
-					LocalReference: "sha256:83f4282d88d92266a8517330477ac6cc8e1cf7724d569087bab5367df3b083d6",
-					MediaType:      OCIImageMediaType,
-				},
-				Type: "helmChart",
-				ElementMeta: descriptor.ElementMeta{
-					ObjectMeta: descriptor.ObjectMeta{
-						Version: "7",
-					},
-				},
-			},
-			CheckResults: successfulCall,
+			name: "OCI manifest for a Helm chart", resourceType: "helmChart",
+			access:  manifest,
+			wantRef: componentRef,
+		},
+		{
+			name: "OCI manifest as descriptor.LocalBlob", resourceType: "ociImage",
+			access:  &descriptor.LocalBlob{Type: blobType, MediaType: OCIImageMediaType, LocalReference: localRef},
+			wantRef: componentRef,
+		},
+		{
+			name: "OCI manifest as runtime.Raw", resourceType: "ociArtifact",
+			access:  &runtime.Raw{Data: data, Name: v2.LocalBlobAccessType, Version: v2.LocalBlobAccessTypeVersion},
+			wantRef: componentRef,
+		},
+		{
+			name: "skip unsupported media type", resourceType: "ociImage",
+			access:  &v2.LocalBlob{Type: blobType, MediaType: "application/text", LocalReference: localRef},
+			wantRef: "",
+		},
+		{
+			name: "skip OCI manifest without localReference", resourceType: "ociImage",
+			access:  &v2.LocalBlob{Type: blobType, MediaType: OCIImageMediaType},
+			wantRef: "",
 		},
 	}
 
 	for _, tt := range tests {
-		t.Run(tt.Name, func(t *testing.T) {
-			ref, ok, err := LocalBlobv2OCIReference(tt.Resource, "oci://localhost:1234/components", "example.org/component")
-			tt.CheckResults(t, err, ok, ref)
+		t.Run(tt.name, func(t *testing.T) {
+			res := descriptor.Resource{Type: tt.resourceType, Version: "7", Access: tt.access}
+			ref, ok, err := LocalBlobv2OCIReference(res, "oci://localhost:1234/components", "example.org/component")
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantRef != "", ok)
+			assert.Equal(t, tt.wantRef, ref)
 		})
 	}
 }
