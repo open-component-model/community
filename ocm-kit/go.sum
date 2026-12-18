@@ -113,5 +113,7 @@ gopkg.in/yaml.v3 v3.0.1 h1:fxVm/GzAzEWqLHuvctI91KS9hhNmmWOoWu0XTYJS7CA=
 gopkg.in/yaml.v3 v3.0.1/go.mod h1:K4uyk7z7BCEPqu6E+C64Yfv1cQ7kz7rIZviUmN+EgEM=
 ocm.software/open-component-model/bindings/go v0.26.0 h1:dCzUNNEAmDFq6JmxXOSdckyb3baCAdNRKQdzwvn6EB8=
 ocm.software/open-component-model/bindings/go v0.26.0/go.mod h1:cNWA8ms9Pu4WDaAEWIjlVhG5MWc12P7yILb7UVUL6zk=
+ocm.software/open-component-model/bindings/go v0.27.0 h1:NPHUTdhw0ILcfDGKAhp0oonBrS9Ne+5L4gfw+qQbfhY=
+ocm.software/open-component-model/bindings/go v0.27.0/go.mod h1:aXCqU7I/5vCBq1PoEBl+0fidVIWsGsaVoOmuHsookDM=
 sigs.k8s.io/yaml v1.6.0 h1:G8fkbMSAFqgEFgh4b1wmtzDnioxFCUgTZhlbj5P9QYs=
 sigs.k8s.io/yaml v1.6.0/go.mod h1:796bPqUfzR/0jLAl6XjHl3Ck7MiyVv8dbTdyT3/pMf4=
